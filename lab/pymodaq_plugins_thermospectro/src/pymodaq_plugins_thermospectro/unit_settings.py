@@ -200,7 +200,8 @@ def _unit_definition(number: int, rois: Sequence[Roi], enabled: bool, kind: str,
                 f'(then asked once more one {"exposure" if cam else "integration"} time after, and this many missed '
                 f'readouts in a row are needed again to restart it again, see "Restart attempts"). 1: restart at the first '
                 f'missed readout. 0: never restarted, and never given up on because of missed readouts (the "Stop if no '
-                f'data for" time of the experiment then applies). Can be changed during an experiment'},
+                f'data for" time of the experiment then applies, unless "Never give up" is ticked: it is asked again and '
+                f'again). Can be changed during an experiment'},
         {'title': 'Restart attempts:', 'name': 'restart_attempts', 'type': 'int', 'value': DEFAULT_RESTART_ATTEMPTS,
          'min': 0,
          'tip': f'How many times the {what} is closed and initialized again while it gives nothing (the count starts '
@@ -208,7 +209,15 @@ def _unit_definition(number: int, rois: Sequence[Roi], enabled: bool, kind: str,
                 f'a row again, see "Restart after missed"), the {what} is declared lost: it is not read out any more. The '
                 f'experiment goes on while another spectrometer or camera is read, and stops when all of them are lost '
                 f'(a thermostat which fails never stops it). 0: not restarted, lost after the first missed readouts. Can '
-                f'be changed during an experiment'},
+                f'be changed during an experiment. See also "Never give up"'},
+        {'title': 'Never give up:', 'name': 'keep_trying', 'type': 'bool', 'value': cam,
+         'tip': f'Ticked ({"the default for a camera" if cam else "not the default for a spectrometer"}): the {what} is '
+                f'never declared lost because it gives nothing. Once the restart attempts are used up it rests a while '
+                f'(30 s, 1 min, 2 min, then 5 min each time) and is initialized again, as long as the experiment goes on; '
+                f'the readouts of that time are missed ones, and the recording goes on as soon as it gives data again. An '
+                f'experiment is never stopped because of missed readouts then. Unticked: it is lost after the attempts, '
+                f'and an experiment which has no other {"camera or spectrometer" if cam else "spectrometer or camera"} '
+                f'stops. Can be changed during an experiment'},
         {'title': 'Disarm between readouts:', 'name': 'disarm', 'type': 'bool', 'value': False,
          'tip': f'Stop the acquisition of the {what} once a readout has come back, and arm it again for the next one: it '
                 f'is not left running (a camera free-running, a spectrometer measuring) in the meantime. The readouts '
@@ -415,6 +424,13 @@ class UnitSettings:
         """How many times the detector is initialized again while it gives nothing, before it is declared lost"""
         leaf = self.param.names.get('restart_attempts')  # (a tree saved by an older version has none)
         return max(0, int(leaf.value())) if leaf is not None else DEFAULT_RESTART_ATTEMPTS
+
+    @property
+    def keep_trying(self) -> bool:
+        """The detector is never declared lost because it gives nothing: it rests and is initialized again (a tree saved
+        by an older version has no such leaf: a camera never gives up, a spectrometer does, as before)"""
+        leaf = self.param.names.get('keep_trying')
+        return bool(leaf.value()) if leaf is not None else getattr(self, 'KIND', '') == CAMERA
 
     @property
     def record_spectrum(self) -> bool:
@@ -838,7 +854,7 @@ class UnitSettings:
                     continue  # what is plotted can be changed during the experiment
                 if path == ('integration_time',):
                     continue  # so can the integration time: it is saved with each measurement
-                if path in (('restart_after',), ('restart_attempts',), ('disarm',)):
+                if path in (('restart_after',), ('restart_attempts',), ('keep_trying',), ('disarm',)):
                     continue  # and when to restart the detector, and how many times, and whether it is disarmed
                 leaf.setOpts(enabled=not locked)
             for key in self.roi_keys:

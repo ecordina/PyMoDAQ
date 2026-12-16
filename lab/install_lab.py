@@ -27,6 +27,12 @@ PyPI: the repository is the release 5.3.8 of PyMoDAQ with the fixes the lab need
 a computer gets them. An existing installation of PyMoDAQ is replaced. The packages are given the version
 ``5.3.8+lab``, so that no git tag is needed (a clone of this repository has none).
 
+``--camera`` installs the camera packages at the versions of the computers of the lab (``pymodaq_plugins_thorlabs`` 5.0.6,
+``pymodaq_plugins_utils`` 5.3.0, ``pylablib`` 1.4.5), the ones the plugin ``Thorlabs_TSI_Trigger`` was checked with: the
+later ``pymodaq_plugins_utils`` changed the camera base and need PyMoDAQ 5.3.9, which pip would install from PyPI in place of
+the one of the computer. PyMoDAQ is kept below 5.3.9 in the same command (these packages need 5.3.2 or later: a computer
+with an older one gets a 5.3 release from PyPI, ``--core`` gives it the one of the repository instead).
+
 ``--all`` is ``--core --camera --usb``: everything the lab uses, in one command (PyMoDAQ, the Qt binding, the camera and the
 USB packages, the three plugins). It is the one to give on a computer which has nothing yet; ``--dry-run`` shows it first.
 """
@@ -43,7 +49,13 @@ from typing import Optional, Sequence
 HERE = Path(__file__).resolve().parent
 REPOSITORY = HERE.parent
 PLUGINS = ('pymodaq_plugins_oceaninsight', 'pymodaq_plugins_quantumnorthwest', 'pymodaq_plugins_thermospectro')
-CAMERA_PACKAGES = ('pymodaq_plugins_thorlabs', 'tifffile')
+#: what the Thorlabs cameras need, at the versions of the two computers of the lab (lab/environments), with which the plugin
+#: Thorlabs_TSI_Trigger of pymodaq_plugins_thermospectro was checked: pymodaq_plugins_utils 5.3.1 moved the camera base that
+#: plugin extends, 5.3.2 and later need PyMoDAQ 5.3.9, and pymodaq_plugins_thorlabs 5.3.0 asks for the latest of them
+CAMERA_PACKAGES = ('pymodaq_plugins_thorlabs==5.0.6', 'pymodaq_plugins_utils==5.3.0', 'pylablib==1.4.5', 'tifffile')
+#: ... with PyMoDAQ kept below the release the newer camera base needs: if the camera packages want a newer PyMoDAQ than the
+#: computer has, pip may only take one of this series (the repository, 5.3.8+lab, is one), never a later release from PyPI
+CAMERA_PYMODAQ = ('pymodaq<5.3.9', 'pymodaq_gui<5.3.9')
 USB_PACKAGES = ('libusb-package', 'pyusb')
 MINIMUM_PYTHON = (3, 10)
 #: the Qt bindings PyMoDAQ can use: the name of the extra of pymodaq, the python module which says it is installed
@@ -92,6 +104,12 @@ def core_environment() -> dict:
     return {**os.environ, 'SETUPTOOLS_SCM_PRETEND_VERSION': f'{CORE_VERSION}+lab'}
 
 
+def shown(step: Sequence[str]) -> str:
+    """A command as it can be pasted in a terminal (cmd or a shell): a requirement such as ``pymodaq<5.3.9`` is quoted, or
+    the terminal would take ``<`` for a redirection (the script itself gives the arguments to pip as they are)"""
+    return ' '.join(f'"{part}"' if any(char in part for char in '<>|&^ ') else part for part in step)
+
+
 def headless_opencv_steps() -> list[list[str]]:
     """The commands which put ``opencv-python-headless`` in place of ``opencv-python``
 
@@ -124,7 +142,7 @@ def commands(camera: bool = False, usb: bool = False, pymodaq: bool = True, root
         steps.append(pip('install', QT_BINDINGS[qt]))
     extras = []
     if camera:
-        extras += CAMERA_PACKAGES
+        extras += CAMERA_PACKAGES + CAMERA_PYMODAQ
     if usb:
         extras += USB_PACKAGES
     if extras:
@@ -143,8 +161,9 @@ def parse(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
                            help='install everything: the same as --core --camera --usb (PyMoDAQ from this repository, '
                                 'the Thorlabs camera packages and the USB packages), then the three plugins')
     arguments.add_argument('--camera', action='store_true',
-                           help='also install pymodaq_plugins_thorlabs (the Thorlabs cameras) and tifffile (the tif '
-                                'files of lab_export)')
+                           help='also install pymodaq_plugins_thorlabs (the Thorlabs cameras: 5.0.6, with '
+                                'pymodaq_plugins_utils 5.3.0 and pylablib 1.4.5, the versions of the lab computers) and '
+                                'tifffile (the tif files of lab_export); PyMoDAQ stays below 5.3.9')
     arguments.add_argument('--usb', action='store_true',
                            help='also install libusb-package and pyusb (the pyseabreeze spectrometers on Windows)')
     arguments.add_argument('--no-pymodaq', action='store_true',
@@ -181,12 +200,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     core = core_steps(args.qt) if args.core else []
     print(f'Environment: {sys.executable}')
     for step in steps:
-        print('  ' + ' '.join(step) + (f'    (version {CORE_VERSION}+lab)' if step in core else ''))
+        print('  ' + shown(step) + (f'    (version {CORE_VERSION}+lab)' if step in core else ''))
         if args.dry_run:
             continue
         result = subprocess.run(step, env=core_environment()) if step in core else subprocess.run(step)
         if result.returncode != 0:
-            print(f'Failed: {" ".join(step)}', file=sys.stderr)
+            print(f'Failed: {shown(step)}', file=sys.stderr)
             return result.returncode
     if not args.dry_run:
         print(FINAL_HINT)

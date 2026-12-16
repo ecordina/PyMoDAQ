@@ -183,6 +183,9 @@ class Unit(QtCore.QObject):
     #: A measurement is dated by the time its image reached the software (the stamp of the data of the plugin, else the
     #: time the unit got it), not by the time the readout was asked for (which is what a spectrometer is dated by)
     STAMPS_IMAGE = False
+    #: A spectrum (image) which comes when no readout waits for it, less than this many give-up times after a readout which
+    #: was given up was asked for, is the one of that readout: it is recorded for it (see :meth:`_recover_given_up`)
+    RECOVER_WINDOW = 2.0
     #: What the detector of the unit is, in the messages
     WHAT = 'spectrometer'
     DATA = 'spectrum'
@@ -232,6 +235,15 @@ class Unit(QtCore.QObject):
         self.n_split = 0  # images whose delay is known in two parts: the plugin had it after..., the software got it...
         self.plugin_sum = self.plugin_max = self.software_sum = self.software_max = 0.
         self._data_time: Optional[float] = None  # the stamp of the data the detector delivered last (the plugin's clock)
+        self._given_up: Optional[tuple] = None  # the last readout which was given up (its spectrum may still come)
+        self.n_recovered = 0  # spectra (images) which came after their readout was given up, and were recorded for it
+        self.n_unrecorded = 0  # spectra (images) which came during an experiment when no readout waited for them
+        self.n_driver_lost = 0  # images lost between the camera and the computer, as its driver counts them
+        self._driver_seen: Optional[tuple] = None  # what the driver counted last: (received, lost on the way)
+        self._driver_at_ask: Optional[tuple] = None  # ... when the readout on its way was asked for
+        self._rests = 0  # the rests of a detector which is never given up, since it gave data (see _rest)
+        self._resting = False  # ... one is going on: nothing is read out until the detector is initialized again
+        self._window_totals: dict = {}  # the totals when the window of the latency notes began (see _report_latency)
         self.n_lost = 0  # readouts whose spectrum never came back
         self.n_lost_in_a_row = 0  # ... without any spectrum coming since the last of them
         self._series_misses = 0  # ... and without the detector having been initialized again since
@@ -707,6 +719,7 @@ class Unit(QtCore.QObject):
         if self._must_wait():
             return
         self._skipped_pending = 0
+        self._driver_at_ask = self._driver_status()
         self._pending = (time.time(), time.monotonic(), self.integration_time_now())
         self.detector.snap()
         self._miss_timer.start(int(self.pending_timeout() * 1000))
@@ -751,6 +764,9 @@ class Unit(QtCore.QObject):
             return
         age = time.monotonic() - pending[1]
         self._pending = None
+        self._given_up = pending  # (its spectrum may still come: it is then recorded for it, see _recover_given_up)
+        cause = self._miss_cause()
+        self._track_driver()
         self.n_skipped += self._skipped_pending  # (due while it was waited for, and it never came: they were skipped)
         self._skipped_pending = 0
         self.n_lost += 1
@@ -758,12 +774,18 @@ class Unit(QtCore.QObject):
         self._series_misses += 1
         self._show_counters()
         logger.warning(f'{self.detector.title}: no {self.DATA} came back from the readout started {age:.1f} s ago '
-                       f'({self.n_missed} readouts missed)')
+                       f'({self.n_missed} readouts missed)' + (f': {cause}' if cause else ''))
+        if cause and self.n_lost_in_a_row == 1:  # (the first of a series: the next ones are told when data come back)
+            self.journal.emit(f'{self.detector.title}: no {self.DATA} came back from the readout asked for {age:.0f} s '
+                              f'before: {cause}')
+        self._report_latency()
         self._timer.stop()
         restart_after = self.settings.restart_after
         if restart_after > 0 and self._series_misses >= restart_after:
             if self._attempts < self.settings.restart_attempts:
                 self._start_reinit()
+            elif self.settings.keep_trying:
+                self._rest()
             else:
                 self._declare_lost()
         else:
@@ -773,6 +795,48 @@ class Unit(QtCore.QObject):
     def _after_miss(self):
         """What is done to the detector once a readout is given up (before it is asked again)"""
         self._disarm()  # (the next readout arms it again: a stalled acquisition may not stall the next one)
+
+    def _rest(self):
+        """The restart attempts are used up and the detector still gives nothing, but it is never given up (*Never give
+        up*): it rests (30 s, 1 min, 2 min, then 5 min each time) and is initialized again. Nothing is read out meanwhile
+        (those readouts are missed ones, counted when it is back); the thermostat is still asked for its temperature, and
+        the experiment goes on."""
+        detector = self.detector
+        if detector is None or self.state == UnitState.IDLE or self.failed:
+            return
+        self._rests += 1
+        wait = self.REINIT_WAITS[min(self._rests, len(self.REINIT_WAITS)) - 1]
+        self._reiniting = True  # (as during an initialization: _readout only asks the thermostat)
+        self._resting = True
+        self._pending = None
+        if self._down_since is None:
+            self._down_since = time.monotonic()
+        self._stop_timers()
+        self.update_timing()
+        message = (f'{detector.title} still gives no {self.DATA} after {self._attempts} restart'
+                   f'{"s" if self._attempts != 1 else ""}: it is not given up (Never give up), it is initialized again '
+                   f'in {wait:g} s')
+        logger.warning(message)
+        self.notice.emit(message)
+        if self._journals_retry(self._rests):
+            self.journal.emit(message)
+        self._reinit_retry_timer.start(int(wait * 1000))
+
+    @staticmethod
+    def _journals_retry(count: int) -> bool:
+        """Whether the `count`-th rest (or failed initialization) of a detector which is never given up is written in the
+        file: the first ones, then one in twelve (once an hour at 5 min each): a detector which stays dead for days does not
+        fill the observations; the log has each one, and the notes of each hour count the missed readouts"""
+        return count <= len(Unit.REINIT_WAITS) or count % 12 == 0
+
+    def _end_rest(self):
+        """The detector gave data during a rest: no initialization is needed, the readouts start again"""
+        self._resting = False
+        self._reinit_retry_timer.stop()
+        self._reiniting = False
+        self._count_downtime()
+        if not self.failed and self.state != UnitState.IDLE:
+            self._resume_timer.start(self._integration_ms())
 
     @logged
     def _resume_readout(self):
@@ -813,7 +877,11 @@ class Unit(QtCore.QObject):
         self.latency_sum = self.latency_max = 0.
         self.n_split = 0
         self.plugin_sum = self.plugin_max = self.software_sum = self.software_max = 0.
+        self.n_recovered = self.n_unrecorded = self.n_driver_lost = self._rests = 0
+        self._given_up = None
+        self._driver_seen = self._driver_status()  # (what the driver lost before is not part of this)
         self._window = [time.monotonic(), 0, 0, 0., 0, None]
+        self._window_totals = self._totals()
         if self._down_since is not None:  # (the detector is being initialized again: that is counted from now on)
             self._down_since = time.monotonic()
         self._show_counters()
@@ -829,6 +897,7 @@ class Unit(QtCore.QObject):
         self._reinit_poll_timer.stop()
         self._reinit_retry_timer.stop()
         self._reiniting = False
+        self._resting = False
         self._reinit_inited = False
         self._down_since = None
 
@@ -848,6 +917,7 @@ class Unit(QtCore.QObject):
             self._cancel_reinit()
             return
         self._reiniting = True
+        self._resting = False
         self._reinit_inited = False
         self.n_reinits += 1
         self._attempts += 1
@@ -858,11 +928,15 @@ class Unit(QtCore.QObject):
         self.update_timing()  # (the thermostat goes on being asked for its temperature)
         self._pending = None
         self._show_counters()
+        attempts = (f'restart {self._attempts}, it is never given up' if self._attempts > self.settings.restart_attempts
+                    else f'restart {self._attempts} of {self.settings.restart_attempts} before it is given up'
+                    + (' (Never give up: it is not)' if self.settings.keep_trying else ''))
         message = (f'{detector.title}: {self.n_lost_in_a_row} readouts lost in a row, it is closed and initialized '
-                   f'again (restart {self._attempts} of {self.settings.restart_attempts} before it is given up)')
+                   f'again ({attempts})')
         logger.warning(message)
         self.notice.emit(message)
-        self.journal.emit(message)
+        if self._attempts <= self.settings.restart_attempts or self._journals_retry(self._rests):
+            self.journal.emit(message)
         try:
             if detector.grab_state:
                 detector.stop_grab()
@@ -902,16 +976,19 @@ class Unit(QtCore.QObject):
             return
         self._reinit_poll_timer.stop()
         self._reinit_failures += 1
-        if self._attempts >= self.settings.restart_attempts:
+        if self._attempts >= self.settings.restart_attempts and not self.settings.keep_trying:
             self._declare_lost(f'{detector.title} could not be initialized again within {self.REINIT_TIMEOUT:g} s, '
                                f'after {self._attempts} attempts: it is lost, it is not read out any more')
             return
         wait = self.REINIT_WAITS[min(self._reinit_failures, len(self.REINIT_WAITS)) - 1]
+        attempt = (f'attempt {self._attempts}, it is never given up' if self._attempts >= self.settings.restart_attempts
+                   else f'attempt {self._attempts} of {self.settings.restart_attempts}')
         message = (f'{detector.title} could not be initialized again within {self.REINIT_TIMEOUT:g} s '
-                   f'(attempt {self._attempts} of {self.settings.restart_attempts}), trying again in {wait:g} s')
+                   f'({attempt}), trying again in {wait:g} s')
         logger.error(message)
         self.notice.emit(message)
-        self.journal.emit(message)
+        if self._attempts < self.settings.restart_attempts or self._journals_retry(self._reinit_failures):
+            self.journal.emit(message)
         self._reinit_retry_timer.start(int(wait * 1000))
 
     @logged
@@ -921,6 +998,12 @@ class Unit(QtCore.QObject):
         if not self._store_data(dte):
             return
         data_time, self._data_time = self._data_time, None
+        self._track_driver()
+        pending, self._pending = self._pending, None
+        recovered = False
+        if pending is None and self._given_up is not None:  # (no readout waits: the one given up a moment ago?)
+            pending = self._recover_given_up()
+            recovered = pending is not None
         if self.detector is not None:
             told = self.recovered(Problem.SPECTROMETER, f'{self.detector.title} delivers data again')
             if self.n_lost_in_a_row:
@@ -932,12 +1015,14 @@ class Unit(QtCore.QObject):
                                     f'{"s" if misses != 1 else ""} missed in a row'
                                     + (f' and {restarts} restart{"s" if restarts != 1 else ""}' if restarts else ''))
         self.n_lost_in_a_row = self._series_misses = self._attempts = 0
-        self._reinit_failures = 0
-        pending, self._pending = self._pending, None
+        self._reinit_failures = self._rests = 0
+        if self._resting:  # (it gives data again during its rest: no need to initialize it again)
+            self._end_rest()
         late = False
         plugin_delay = None
         if pending is not None:
-            self._miss_timer.stop()
+            if not recovered:
+                self._miss_timer.stop()
             self._disarm()
             # (a camera which keeps its newest images gives one which was made before the readout, at most as many images
             # ago as its buffer holds: a stamp from longer before, or from after now, is not the one of this image)
@@ -948,6 +1033,8 @@ class Unit(QtCore.QObject):
                 data_time = None
             self._note_latency(time.monotonic() - pending[1], plugin_delay)
             late = self._late_ticks()
+        elif self.state == UnitState.RUNNING:
+            self._count_unrecorded()
         if pending is None or self.state == UnitState.IDLE:
             return  # a spectrum nobody asked for (the module was grabbing on its own): shown, not measured
         if self.state == UnitState.RUNNING and pending[1] < self._run_started:
@@ -955,6 +1042,67 @@ class Unit(QtCore.QObject):
             return  # asked for before the experiment began: shown, but it is not part of it
         self._measure(self._measurement_time(pending[0], arrived, data_time), pending[2] if len(pending) > 2 else None)
         self._after_readout(late)
+
+    def _recover_given_up(self) -> Optional[tuple]:
+        """The readout which was given up last, if the spectrum (image) which comes now, when no readout waits for it, is its
+        own, late: it comes less than :attr:`RECOVER_WINDOW` give-up times after that readout was asked for. It is then
+        recorded for it (with its own time), and that readout is not a missed one any more. The readout asked for again
+        after the give-up is still made, as it was going to be.
+
+        If the readout asked for again was already waiting, the late spectrum was taken for it (with its own time too): the
+        one of that readout, which comes after it, is the one which is recovered then. Each of them is recorded.
+        """
+        given_up, self._given_up = self._given_up, None
+        if given_up is None or self.state == UnitState.IDLE or self.failed:
+            return None
+        age = time.monotonic() - given_up[1]
+        if age > self.RECOVER_WINDOW * self.pending_timeout():
+            return None
+        self.n_lost = max(0, self.n_lost - 1)
+        self.n_lost_in_a_row = max(0, self.n_lost_in_a_row - 1)
+        self._series_misses = max(0, self._series_misses - 1)
+        self.n_recovered += 1
+        self._show_counters()
+        if self.detector is not None:
+            message = (f'{self.detector.title}: the {self.DATA} of a readout which had been given up came {age:.1f} s after '
+                       f'the readout was asked for: it is recorded')
+            logger.info(message)
+            self.journal.emit(message)
+        return given_up
+
+    def _count_unrecorded(self):
+        """A spectrum (image) came during an experiment when no readout waited for it, and it was not the late one of a
+        readout given up: it is shown, not recorded (the module was asked for data by something else, such as its own grab
+        button, or it came too long after its readout was given up). Counted, and said at the 1st, 10th, 100th..."""
+        self.n_unrecorded += 1
+        if self.detector is not None and self.n_unrecorded in (1, 10, 100, 1000, 10000):
+            logger.warning(f'{self.detector.title}: {self.n_unrecorded} {self.DATA if self.n_unrecorded == 1 else self.DATAS} '
+                           f'came during the experiment when no readout waited for them: shown, not recorded')
+
+    def _driver_status(self) -> Optional[tuple]:
+        """What the driver of the detector counts: (images received, images lost between the camera and the computer),
+        None if it does not say (see :class:`CameraUnit`)"""
+        return None
+
+    def _track_driver(self):
+        """Count the images the driver says were lost between the camera and the computer since it was looked at last"""
+        status = self._driver_status()
+        if status is None:
+            return
+        last, self._driver_seen = self._driver_seen, status
+        if last is None:
+            return  # (the first look: what was lost before is not part of this)
+        new = status[1] if (status[0] < last[0] or status[1] < last[1]) else status[1] - last[1]  # (armed again: from 0)
+        if new > 0:
+            self.n_driver_lost += new
+            if self.detector is not None:
+                logger.warning(f'{self.detector.title}: {new} image{"s" if new != 1 else ""} lost between the camera and the '
+                               f'computer, as its driver counts them ({self.n_driver_lost} since the experiment began)')
+
+    def _miss_cause(self) -> str:
+        """Why the readout which is given up got nothing, from what the driver counted since it was asked for: '' if the
+        driver does not say (see :class:`CameraUnit`)"""
+        return ''
 
     def _measurement_time(self, asked: float, arrived: float, data_time: Optional[float]) -> float:
         """The time a measurement is dated by (epoch seconds)
@@ -1055,19 +1203,42 @@ class Unit(QtCore.QObject):
         return (f'the image had been made {-plugin:.1f} s before the readout was asked for, the software got it '
                 f'{software:.1f} s after it was made')
 
+    def _totals(self) -> dict:
+        """The counts the notes of the file tell in each window (see :meth:`_report_latency`)"""
+        return {'missed': self.n_missed, 'recovered': self.n_recovered, 'unrecorded': self.n_unrecorded,
+                'lost on the way': self.n_driver_lost}
+
     def _report_latency(self):
-        """Write in the file (see :attr:`JOURNALS_LATENCY`) how late the images were in the window which is over"""
+        """Write in the file (see :attr:`JOURNALS_LATENCY`) what went wrong with the readouts in the window which is over:
+        images later than the readout time, readouts missed, images recorded after their readout was given up, images which
+        came when no readout waited for them, images lost between the camera and the computer. Nothing for a window
+        where all went well"""
         started, images, late, longest, caught, parts = self._window
         now = time.monotonic()
         if not self.JOURNALS_LATENCY or self.state != UnitState.RUNNING or now - started < self.LATENCY_REPORT_EVERY:
             return
+        totals = self._totals()
+        delta = {key: value - self._window_totals.get(key, 0) for key, value in totals.items()}
         self._window = [now, 0, 0, 0., self.n_caught_up, None]
+        self._window_totals = totals
+        said = []
         if late:
             where = f' (the longest: {self._delay_words(*parts)})' if parts else ''
-            self.journal.emit(f'{self.label}: in the last {format_duration(now - started)}, {late} of {images} {self.DATAS} '
-                              f'came back later than the readout time ({self.settings.readout_time:g} s), up to '
-                              f'{longest:.1f} s after the readout{where}, and {self.n_caught_up - int(caught)} readouts were '
-                              f'made as soon as the image was back')
+            said.append(f'{late} of {images} {self.DATAS} came back later than the readout time '
+                        f'({self.settings.readout_time:g} s), up to {longest:.1f} s after the readout{where}, and '
+                        f'{self.n_caught_up - int(caught)} readouts were made as soon as the image was back')
+        if delta['missed'] > 0:
+            said.append(f'{delta["missed"]} readouts missed (no {self.DATA} {self.pending_timeout():g} s after the readout, '
+                        f'or skipped while it was waited for)')
+        if delta['recovered'] > 0:
+            said.append(f'{delta["recovered"]} {self.DATAS} recorded after their readout had been given up')
+        if delta['unrecorded'] > 0:
+            said.append(f'{delta["unrecorded"]} {self.DATAS} came when no readout waited for them (not recorded)')
+        if delta['lost on the way'] > 0:
+            said.append(f'{delta["lost on the way"]} {self.DATAS} lost between the camera and the computer (counted by its '
+                        f'driver)')
+        if said:
+            self.journal.emit(f'{self.label}: in the last {format_duration(now - started)}, ' + '; '.join(said))
 
     def latency_summary(self) -> str:
         """What the readouts of the experiment took (for the log): empty if none came back"""
@@ -1079,7 +1250,9 @@ class Unit(QtCore.QObject):
         return (f'{self.label}: {self.n_latency} {self.DATAS} came back, after {self.latency_sum / self.n_latency:.2f} s on '
                 f'average and {self.latency_max:.1f} s at most{split} (readout time {self.settings.readout_time:g} s): '
                 f'{self.n_late} later than it ({self.n_caught_up} readouts made as soon as the image was back), '
-                f'{self.n_skipped} readouts skipped in all, {self.n_lost} lost')
+                f'{self.n_skipped} readouts skipped in all, {self.n_lost} lost, {self.n_recovered} recorded after their '
+                f'readout had been given up, {self.n_unrecorded} not recorded (no readout waited for them), '
+                f'{self.n_driver_lost} lost between the camera and the computer')
 
     def _store_data(self, dte: DataToExport) -> bool:
         """Keep what the detector delivered (False if there is nothing usable in it)"""
@@ -1478,7 +1651,8 @@ class Unit(QtCore.QObject):
 
         A spectrometer (camera) which is restarted when it misses readouts (*Restart after missed*) is not watched by
         the time: it is lost after the restarts (see :meth:`_on_miss`). A lost one is not watched either, but its ramp
-        is if it goes on (another unit reads the thermostat).
+        is if it goes on (another unit reads the thermostat). One which is never given up (*Never give up*) is not
+        watched by the time either: it is asked again and again, and the experiment goes on.
         """
         if limit <= 0 or self.state != UnitState.RUNNING:
             return None
@@ -1497,7 +1671,7 @@ class Unit(QtCore.QObject):
                         f'No temperature from {self.thermostat.title} for {limit:g} s: the set-point is brought '
                         'back to the initial value, but the thermostat does not answer: nothing says that it gets it')
         if not self.failed and Problem.SPECTROMETER not in self._reported and self.detector is not None \
-                and self.settings.restart_after <= 0:
+                and self.settings.restart_after <= 0 and not self.settings.keep_trying:
             last = self.spectrum.time if self.spectrum is not None else self._started_at
             if now - last > limit:
                 return Problem.SPECTROMETER, f'No {self.DATA} from {self.detector.title} for {limit:g} s'
@@ -1559,6 +1733,12 @@ class Unit(QtCore.QObject):
             text += f', {self.n_missed} readouts missed'
         if self.n_caught_up:
             text += f', {self.n_caught_up} made late (the image came after the next readout was due)'
+        if self.n_recovered:
+            text += f', {self.n_recovered} recorded after being given up'
+        if self.n_unrecorded:
+            text += f', {self.n_unrecorded} {self.DATAS} not recorded (no readout waited for them)'
+        if self.n_driver_lost:
+            text += f', {self.n_driver_lost} {self.DATAS} lost between the camera and the computer'
         return text.strip()
 
 
@@ -1609,6 +1789,41 @@ class CameraUnit(Unit):
             self.detector.stop()
         except Exception:
             logger.exception(f'{self.detector.title} could not be stopped')
+
+    def _driver_status(self) -> Optional[tuple]:
+        """What the driver of the camera counts since it was armed: (images it received, images lost between the camera
+        and the computer), None if it does not say (a Mock camera)
+
+        pylablib (the driver of the Thorlabs cameras) numbers the images the camera sends: a number which jumps is images
+        lost on the way (the USB, or the computer which did not take them in time). It keeps both counts in its buffer of
+        images, behind a lock of its own: they are read without asking anything of the camera.
+        """
+        driver = find_controller(self.detector) if self.detector is not None else None
+        get_status = getattr(getattr(driver, '_buffer', None), 'get_status', None)
+        if get_status is None:
+            return None
+        try:
+            received, lost, _kept = get_status()
+            return int(received), int(lost)
+        except Exception:
+            return None
+
+    def _miss_cause(self) -> str:
+        """Why the readout which is given up got nothing: did the camera make no image since it was asked for (the camera,
+        its cable or its driver stopped), or did it make some which never reached the readout (the plugin, or the computer
+        held them up)?"""
+        before, now = self._driver_at_ask, self._driver_status()
+        if before is None or now is None or now[0] < before[0] or now[1] < before[1]:
+            return ''  # (no driver, or it was armed again meanwhile: it counts from zero)
+        received, lost = now[0] - before[0], now[1] - before[1]
+        if received + lost == 0:
+            return ('the camera sent no image since the readout was asked for (its driver received nothing: the camera, its '
+                    'cable or its driver stopped)')
+        if received == 0:
+            return f'the camera sent {lost} image{"s" if lost != 1 else ""} since, all lost on the way to the computer'
+        return (f'the driver received {received} image{"s" if received != 1 else ""} from the camera since the readout was '
+                f'asked for' + (f' ({lost} lost on the way)' if lost else '') + ', but none reached the readout (the plugin '
+                f'or the computer held it up)')
 
     def _runs_between_readouts(self) -> bool:
         """Not a camera which is disarmed, nor one in the trigger mode (it makes one image for each readout, see

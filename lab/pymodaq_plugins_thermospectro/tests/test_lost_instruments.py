@@ -28,13 +28,16 @@ SLOW = dict(velocity=30.)  # 0.5 per second: from 0 to 3 in 6 s, and back
 VERY_SLOW = dict(velocity=3.)  # 60 s up
 
 
-def quick(*units, after=1, attempts=1, pending=0.3):
+def quick(*units, after=1, attempts=1, pending=0.3, keep_trying=False):
     """A readout which gets nothing is given up after `pending` s, the instrument is restarted at once (`after` of them
-    in a row) and lost after `attempts` restarts"""
+    in a row) and lost after `attempts` restarts (*Never give up* unticked: these tests are about the loss; a camera has
+    it ticked by default, see TestACameraWhichIsNeverGivenUp)"""
     for unit in units:
         unit.settings.child('restart_after').setValue(after)
         unit.settings.child('restart_attempts').setValue(attempts)
+        unit.settings.child('keep_trying').setValue(keep_trying)
         unit.pending_timeout = lambda pending=pending: pending
+        unit.REINIT_WAITS = (0.3,)  # (the rests of an instrument never given up, instead of 30 s to 5 min)
 
 
 def mute(unit):
@@ -534,3 +537,42 @@ class TestACameraAndASpectrometerWhichShareAThermostat:
         measuring(qtbot, spectrometer, camera, n=5)
         assert ext.run_active and spectrometer.thermostat_failed and camera.thermostat_failed
         end_run(qtbot, ext)
+
+
+@pytest.mark.parametrize('dashboard', ['camera_only'], indirect=True)
+class TestACameraWhichIsNeverGivenUp:
+    """By default a camera is never given up on: an experiment never stops because it gives nothing"""
+
+    def test_it_is_the_default(self, ext):
+        assert ext.unit(CAMERA).settings.keep_trying and ext.unit(CAMERA).settings.child('keep_trying').value()
+
+    def test_the_experiment_goes_on_while_the_camera_gives_nothing(self, ext, qtbot):
+        unit = ext.unit(CAMERA)
+        quick(unit, keep_trying=True)
+        run(qtbot, ext)
+        wait_for(qtbot, lambda: unit.n_measurements >= 3)
+
+        mute(unit)
+        qtbot.waitUntil(lambda: unit._rests >= 2, timeout=90000)  # (its attempts used up, it rests and is tried again)
+
+        assert ext.run_active and not unit.failed
+        notified = ' '.join(text for _, text in ext.notifications)
+        assert 'No spectrometer or camera is read out any more' not in notified
+        end_run(qtbot, ext)
+
+    def test_it_is_recorded_again_as_soon_as_it_answers(self, ext, qtbot, tmp_path):
+        unit = ext.unit(CAMERA)
+        quick(unit, keep_trying=True)
+        run(qtbot, ext)
+        wait_for(qtbot, lambda: unit.n_measurements >= 3)
+        mute(unit)
+        qtbot.waitUntil(lambda: unit._rests >= 1, timeout=90000)
+
+        unmute(unit)
+
+        measuring(qtbot, unit, n=3, timeout=60000)
+        assert ext.run_active and not unit.failed and unit._rests == 0
+        end_run(qtbot, ext)
+        times, texts = notes_in(h5_path(tmp_path))
+        assert any('it is not given up (Never give up)' in text for text in texts)
+        assert any('delivers images again' in text for text in texts)

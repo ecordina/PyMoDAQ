@@ -194,6 +194,14 @@ is lost at once, without restarts. With *Restart after missed* at 0 an instrumen
 readouts: *Stop if no data for* applies to it as for a thermal controller (its ramp is brought back; a log which holds a temperature, or
 only records, tells it and goes on).
 
+**Never give up** (ticked by default for a **camera**, unticked for a spectrometer): the instrument is never declared lost because it
+gives nothing, so **an experiment never stops because of missed readouts**. Once the restart attempts are used up it rests (30 s, then
+1 min, 2 min, and 5 min each time after) and is initialized again, for as long as the experiment goes on; the file says it (``[auto]``),
+the readouts of that time are missed ones, the thermal controller is still read and driven, and the recording goes on as soon as the
+instrument gives data again. With *Restart after missed* at 0 it is not watched by *Stop if no data for* either: it is asked again
+after each readout which got nothing. Unticked, it is lost after the attempts as above. It can be changed during an experiment. (An instrument
+closed from outside, in the Dashboard, is still lost at once.)
+
 Everything which happens to an instrument is also **written in the file by the application itself**, as an observation marked ``[auto]``
 with its time (in the Notes group of the file, listed in the Saving window with the observations you wrote, and exported by ``lab_export``
 with them): each restart, the data coming back, the instrument lost and what it changes for the experiment, a thermal controller which
@@ -258,14 +266,23 @@ are not on the grid of the readout time any more: with a camera which runs, an i
 **Images which come late.** A readout which is still waiting for its image when the next one is due is not made twice: for a **camera**
 the readout which was due is **made as soon as the image is back**, and the readout time counts again from there (the readouts are then
 never closer to each other than the time the image took, which is more than the readout time; the status bar says how many were made
-late). An image which never comes is a missed readout (and the readouts due meanwhile are skipped ones, see above). The log says how
+late). An image which does not come within the give-up time is a missed readout (and the readouts due meanwhile are skipped ones,
+see above); **if it comes after all** (less than twice the give-up time after its readout was asked for) it is **recorded** for that
+readout, with its own time, and the readout is not a missed one any more (the file says it). An image which comes during an experiment
+when no readout waits for it (the grab button of the module was pressed, for instance) is shown, not recorded, and counted. When a
+readout of a **Thorlabs camera** is given up, the file says why, from what the driver (pylablib) counted since the readout was asked
+for: *the camera sent no image* (the camera, its cable or its driver stopped), or *the driver received images but none reached the
+readout* (the plugin or the computer held them up); the driver also counts the **images lost between the camera and the computer**
+(the numbers it gives the images jump), which the status bar, the log and the notes of the file tell. The log says how
 late an image was, in two parts (how long the plugin took to have the image after the readout was asked for, and how long the
 software took to get it then: the camera or the computer), at the first one which came after the readout time, the 10th, the 100th...,
 and sums it up when the experiment ends (images which came back, the average time, the longest, how many were later than the readout
-time, how many readouts were made late, skipped and lost). **Every hour** of an experiment in which some images were late, the file says it too, as an observation marked
-``[auto]`` (how many of the images of that hour came back later than the readout time, the longest and which part of it was the
-plugin's and which the software's, how many readouts were made at once): it is there when the log is not, or when the program did not end properly. Nothing is written for an hour without a late
-image. A camera which is disarmed between its readouts is armed again one second after the image, not at once. A
+time, how many readouts were made late, skipped and lost, recorded after being given up, not recorded, lost on the way). **Every hour**
+of an experiment in which something went wrong, the file says it too, as an observation marked ``[auto]``: how many of the images of
+that hour came back later than the readout time (the longest, and which part of it was the plugin's and which the software's, how many
+readouts were made at once), how many readouts were missed, how many images were recorded after their readout had been given up, how
+many came when no readout waited for them, how many were lost between the camera and the computer. It is there when the log is not, or
+when the program did not end properly. Nothing is written for an hour where all went well. A camera which is disarmed between its readouts is armed again one second after the image, not at once. A
 spectrometer skips the readout as before. The times of the readouts are in the file, and ``lab_export`` says how many are missing (a gap
 of more than 1.5 readout times).
 
