@@ -2,13 +2,15 @@
 
 `pc1-pip.txt` and `pc2-pip.txt` list the Python packages of the two Windows computers (Python 3.12 environments, taken from
 their `site-packages` on 2026-10-12). They are references: to make the environment of a computer again, or to see what
-differs between them.
+differed between them. PyMoDAQ is no longer one of the differences: `install_lab.py` replaces the PyMoDAQ of these lists by
+the one of this repository (`5.3.8+lab`) on both computers.
 
 | | PC 1 | PC 2 |
 |---|---|---|
-| `pymodaq` | 5.3.1 | 5.3.4 |
-| `pymodaq_utils` | 5.3.3 | 5.3.4 |
-| Qt | PyQt6 | PyQt6 and PyQt5 |
+| `pymodaq` (in the lists) | 5.3.1 | 5.3.4 |
+| `pymodaq_utils` (in the lists) | 5.3.3 | 5.3.4 |
+| PyMoDAQ (its five packages) after `install_lab.py` | 5.3.8+lab | 5.3.8+lab |
+| Qt | PyQt6 | PyQt6 and PyQt5 (PyMoDAQ takes PyQt6 first: PyQt5 is not used) |
 | libusb for pyseabreeze | `libusb-package` + a `libusb_fix.pth` file | `libusb-package` |
 
 The lab plugins are **not** in the lists: they are installed from this repository (`python lab/install_lab.py`), which is
@@ -18,14 +20,12 @@ The camera packages of these lists (`pymodaq_plugins_thorlabs` 5.0.6, `pymodaq_p
 versions `install_lab.py --camera` installs (they are pinned in it, and a test checks they are the ones of both lists): the plugin
 `Thorlabs_TSI_Trigger` of the repository extends the camera base of `pymodaq_plugins_utils` 5.3.0. Later releases moved that base
 (5.3.1) and need PyMoDAQ 5.3.9 (5.3.2 and later); unpinned, pip would install them and replace PyMoDAQ by a later release from PyPI.
-The same command keeps PyMoDAQ below 5.3.9. `pymodaq_plugins_utils` 5.3.0 itself needs PyMoDAQ 5.3.2 or later: on PC 1
-(5.3.1) `--camera` makes pip take a 5.3 release from PyPI (5.3.8 at most); `--core` gives it the PyMoDAQ of the repository
-instead. Change the pins, the lists and the plugin together.
+The same command keeps PyMoDAQ below 5.3.9, so that pip leaves the PyMoDAQ of the repository in place (`pymodaq_plugins_utils`
+5.3.0 needs 5.3.2 or later: `5.3.8+lab` is). Change the pins, the lists and the plugin together.
 
-PyMoDAQ itself is the one of each computer (5.3.1 and 5.3.4): `install_lab.py` leaves it alone (but see `--camera` on PC 1
-above). The repository holds the release
-5.3.8 with the fixes of the lab (see `lab/README.md`, "PyMoDAQ itself"): `python lab/install_lab.py --core` installs it in
-place of the installed one (editable, as `5.3.8+lab`), which is how a computer gets them.
+PyMoDAQ itself is the same on every computer, the one of the repository: the release 5.3.8 with the fixes of the lab (see
+`lab/README.md`, "PyMoDAQ itself"). `python lab/install_lab.py` installs it in place of the one of the lists (editable, as
+`5.3.8+lab`), and `git pull` updates it.
 
 What the two computers had changed in their installed plugins is now part of the plugins of this repository:
 

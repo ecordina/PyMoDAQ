@@ -1,10 +1,9 @@
 #!/usr/bin/env python
 """Install (or update) the lab plugins of this repository in the current Python environment
 
-    python lab/install_lab.py                 # the three plugins, in editable mode
+    python lab/install_lab.py                 # PyMoDAQ of this repository (with its fixes) and the three plugins, editable
     python lab/install_lab.py --camera --usb  # and what a Thorlabs camera and the pyseabreeze spectrometers need
-    python lab/install_lab.py --core          # and PyMoDAQ itself from this repository (with its fixes), not from PyPI
-    python lab/install_lab.py --all           # everything: the three plugins, --core, --camera and --usb
+    python lab/install_lab.py --all           # everything: the same as --camera --usb (what every lab computer gets)
     python lab/install_lab.py --dry-run       # only show what would be done (with any of the above)
 
 The plugins are installed *editable*: the environment uses the files of this folder, so a ``git pull`` is enough to
@@ -18,28 +17,28 @@ The plugins (folders next to this script):
 * ``pymodaq_plugins_quantumnorthwest``: the actuator ``QNW_TC`` (Quantum Northwest TC 125 / TC 1 / TC 1B) and ``qnw_tc_check``;
 * ``pymodaq_plugins_oceaninsight``: the Seabreeze spectrometers (pyseabreeze by default, several spectrometers at once).
 
-PyMoDAQ itself (release 5.3, with a Qt binding: PyQt6 by default, ``--qt`` chooses another) is installed first if the
-environment does not have it, unless ``--no-pymodaq`` is given; a Qt binding is added if the environment has PyMoDAQ but no
-Qt binding. The pins of the environments of the two computers of the lab are in ``lab/environments``.
-
-``--core`` installs PyMoDAQ from the ``packages`` folder of this repository (the five packages, editable) instead of from
-PyPI: the repository is the release 5.3.8 of PyMoDAQ with the fixes the lab needs (see ``lab/README.md``), so this is how
-a computer gets them. An existing installation of PyMoDAQ is replaced. The packages are given the version
-``5.3.8+lab``, so that no git tag is needed (a clone of this repository has none).
+PyMoDAQ itself is always the one of this repository, so that every computer runs the same one: the five packages of its
+``packages`` folder (editable), installed first, the release 5.3.8 of PyMoDAQ with the fixes the lab needs (see
+``lab/README.md``). It replaces whatever PyMoDAQ the environment has (the computers of the lab had 5.3.1 and 5.3.4 from
+PyPI, see ``lab/environments``), and brings its Qt binding (PyQt6 by default, ``--qt`` chooses another). The packages are
+given the version ``5.3.8+lab``, so that no git tag is needed (a clone of this repository has none); a ``git pull`` then
+updates PyMoDAQ too. ``--no-pymodaq`` leaves PyMoDAQ alone: for an environment of development, not for a computer of the
+lab. ``--core`` asks for what is done anyway (it is kept so that the commands written before still work).
 
 ``--camera`` installs the camera packages at the versions of the computers of the lab (``pymodaq_plugins_thorlabs`` 5.0.6,
 ``pymodaq_plugins_utils`` 5.3.0, ``pylablib`` 1.4.5), the ones the plugin ``Thorlabs_TSI_Trigger`` was checked with: the
 later ``pymodaq_plugins_utils`` changed the camera base and need PyMoDAQ 5.3.9, which pip would install from PyPI in place of
-the one of the computer. PyMoDAQ is kept below 5.3.9 in the same command (these packages need 5.3.2 or later: a computer
-with an older one gets a 5.3 release from PyPI, ``--core`` gives it the one of the repository instead).
+the one of the repository. PyMoDAQ is kept below 5.3.9 in the same command, so that pip leaves the one of the repository
+in place (with ``--no-pymodaq``, a PyMoDAQ older than 5.3.2, which these packages need, would be replaced by a 5.3 release
+from PyPI).
 
-``--all`` is ``--core --camera --usb``: everything the lab uses, in one command (PyMoDAQ, the Qt binding, the camera and the
-USB packages, the three plugins). It is the one to give on a computer which has nothing yet; ``--dry-run`` shows it first.
+``--all`` is ``--camera --usb``: everything the lab uses, in one command (PyMoDAQ of the repository with its Qt binding, the
+camera and the USB packages, the three plugins). It is the one to give on every computer of the lab, the first time and
+after a ``git pull`` which changed a dependency; ``--dry-run`` shows it first.
 """
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import os
 import subprocess
 import sys
@@ -58,9 +57,8 @@ CAMERA_PACKAGES = ('pymodaq_plugins_thorlabs==5.0.6', 'pymodaq_plugins_utils==5.
 CAMERA_PYMODAQ = ('pymodaq<5.3.9', 'pymodaq_gui<5.3.9')
 USB_PACKAGES = ('libusb-package', 'pyusb')
 MINIMUM_PYTHON = (3, 10)
-#: the Qt bindings PyMoDAQ can use: the name of the extra of pymodaq, the python module which says it is installed
+#: the Qt bindings PyMoDAQ can use: the name of the extra of pymodaq_gui and pymodaq which brings it, its python module
 QT_BINDINGS = {'pyqt6': 'PyQt6', 'pyside6': 'PySide6', 'pyqt5': 'PyQt5'}
-PYMODAQ_VERSIONS = '>=5.3,<5.4'
 #: the five packages of PyMoDAQ in the folder ``packages`` of the repository, in the order they must be installed in
 CORE_PACKAGES = ('pymodaq_utils', 'pymodaq_data', 'pymodaq_scripting', 'pymodaq_gui', 'pymodaq')
 CORE_WITH_QT = ('pymodaq_gui', 'pymodaq')  # (the packages which have the extra which brings a Qt binding)
@@ -75,18 +73,8 @@ FINAL_HINT = ('\nDone. Start PyMoDAQ again. The command of each application look
               '  lab_export FILE.h5                         (the h5 file of an experiment as csv, tif and text files)')
 
 
-def installed(module: str) -> bool:
-    """Whether a python module can be imported in this environment (nothing is imported)"""
-    return importlib.util.find_spec(module) is not None
-
-
 def pip(*arguments: str) -> list[str]:
     return [sys.executable, '-m', 'pip', *arguments]
-
-
-def has_qt_binding() -> bool:
-    """Whether one of the Qt bindings PyMoDAQ can use is installed in this environment"""
-    return any(installed(module) for module in QT_BINDINGS.values())
 
 
 def core_steps(qt: str = 'pyqt6', repository: Path = REPOSITORY) -> list[list[str]]:
@@ -123,23 +111,18 @@ def headless_opencv_steps() -> list[list[str]]:
     return [pip('uninstall', '-y', 'opencv-python'), pip('install', 'opencv-python-headless')]
 
 
-def commands(camera: bool = False, usb: bool = False, pymodaq: bool = True, root: Path = HERE,
-             have_pymodaq: Optional[bool] = None, qt: str = 'pyqt6', have_qt: Optional[bool] = None,
-             core: bool = False, repository: Path = REPOSITORY, platform: Optional[str] = None) -> list[list[str]]:
+def commands(camera: bool = False, usb: bool = False, pymodaq: bool = True, root: Path = HERE, qt: str = 'pyqt6',
+             repository: Path = REPOSITORY, platform: Optional[str] = None) -> list[list[str]]:
     """The commands which install what is asked for, in the order they must run
 
-    With `core`, PyMoDAQ is the one of the repository (:func:`core_steps`), whatever `pymodaq` says. With `camera`, on
-    a system which is not Windows (`platform`, ``sys.platform`` by default), the last commands give the computer the
-    headless OpenCV (:func:`headless_opencv_steps`).
+    First PyMoDAQ, the one of the repository (:func:`core_steps`), whatever the environment has, unless `pymodaq` is False
+    (then it is not touched). With `camera`, on a system which is not Windows (`platform`, ``sys.platform`` by default),
+    the last commands give the computer the headless OpenCV (:func:`headless_opencv_steps`).
     """
     platform = sys.platform if platform is None else platform
     steps = []
-    if core:
+    if pymodaq:
         steps.extend(core_steps(qt, repository))
-    elif pymodaq and not (installed('pymodaq') if have_pymodaq is None else have_pymodaq):
-        steps.append(pip('install', f'pymodaq[{qt}]{PYMODAQ_VERSIONS}'))  # (PyMoDAQ has no Qt binding without the extra)
-    elif pymodaq and not (has_qt_binding() if have_qt is None else have_qt):
-        steps.append(pip('install', QT_BINDINGS[qt]))
     extras = []
     if camera:
         extras += CAMERA_PACKAGES + CAMERA_PYMODAQ
@@ -158,8 +141,9 @@ def parse(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     arguments = argparse.ArgumentParser(description=__doc__.split('\n\n')[0], epilog=__doc__.split('\n\n', 1)[1],
                                         formatter_class=argparse.RawDescriptionHelpFormatter)
     arguments.add_argument('--all', action='store_true',
-                           help='install everything: the same as --core --camera --usb (PyMoDAQ from this repository, '
-                                'the Thorlabs camera packages and the USB packages), then the three plugins')
+                           help='install everything, what every computer of the lab gets: the same as --camera --usb '
+                                '(PyMoDAQ of this repository, the Thorlabs camera packages, the USB packages, the three '
+                                'plugins)')
     arguments.add_argument('--camera', action='store_true',
                            help='also install pymodaq_plugins_thorlabs (the Thorlabs cameras: 5.0.6, with '
                                 'pymodaq_plugins_utils 5.3.0 and pylablib 1.4.5, the versions of the lab computers) and '
@@ -167,13 +151,14 @@ def parse(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     arguments.add_argument('--usb', action='store_true',
                            help='also install libusb-package and pyusb (the pyseabreeze spectrometers on Windows)')
     arguments.add_argument('--no-pymodaq', action='store_true',
-                           help='do not install PyMoDAQ (and a Qt binding) if it is missing')
+                           help='leave PyMoDAQ alone (an environment of development: every computer of the lab runs the '
+                                'PyMoDAQ of this repository)')
     arguments.add_argument('--core', action='store_true',
-                           help='install PyMoDAQ from the packages folder of this repository (editable, with the fixes '
-                                f'of the lab, version {CORE_VERSION}+lab) instead of PyPI: it replaces any installed '
-                                'PyMoDAQ')
+                           help='what is done anyway: PyMoDAQ from the packages folder of this repository (editable, with '
+                                f'the fixes of the lab, version {CORE_VERSION}+lab), in place of any installed PyMoDAQ '
+                                '(kept so that the commands written before still work)')
     arguments.add_argument('--qt', choices=sorted(QT_BINDINGS), default='pyqt6',
-                           help='the Qt binding to install if there is none (default: pyqt6, the one of the lab)')
+                           help='the Qt binding installed with PyMoDAQ (default: pyqt6, the one of the lab)')
     arguments.add_argument('--dry-run', action='store_true', help='only show the commands')
     return arguments.parse_args(argv)
 
@@ -189,15 +174,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f'Not found next to this script: {", ".join(missing)}', file=sys.stderr)
         return 1
     if args.all:
-        args.core = args.camera = args.usb = True
-    if args.core and args.no_pymodaq:
+        args.camera = args.usb = True
+    if (args.all or args.core) and args.no_pymodaq:
         print(f'{"--all" if args.all else "--core"} installs PyMoDAQ, --no-pymodaq does not: choose one', file=sys.stderr)
         return 2
-    if args.core and not (REPOSITORY / 'packages' / 'pymodaq').is_dir():
-        print(f'--core needs the packages folder of the repository, not found in {REPOSITORY}', file=sys.stderr)
+    if not args.no_pymodaq and not (REPOSITORY / 'packages' / 'pymodaq').is_dir():
+        print(f'PyMoDAQ is installed from the packages folder of the repository, not found in {REPOSITORY} '
+              '(--no-pymodaq leaves PyMoDAQ alone)', file=sys.stderr)
         return 1
-    steps = commands(args.camera, args.usb, not args.no_pymodaq, qt=args.qt, core=args.core)
-    core = core_steps(args.qt) if args.core else []
+    steps = commands(args.camera, args.usb, not args.no_pymodaq, qt=args.qt)
+    core = [] if args.no_pymodaq else core_steps(args.qt)
     print(f'Environment: {sys.executable}')
     for step in steps:
         print('  ' + shown(step) + (f'    (version {CORE_VERSION}+lab)' if step in core else ''))

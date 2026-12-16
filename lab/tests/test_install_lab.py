@@ -22,72 +22,53 @@ def names(steps):
 
 class TestCommands:
     def test_the_three_plugins_are_installed_editable(self, tmp_path):
-        steps = install_lab.commands(root=tmp_path, have_pymodaq=True, have_qt=True)
+        steps = install_lab.commands(pymodaq=False, root=tmp_path)
 
         assert names(steps) == [f'install -e {tmp_path / "pymodaq_plugins_oceaninsight"}',
                                 f'install -e {tmp_path / "pymodaq_plugins_quantumnorthwest"}',
                                 f'install -e {tmp_path / "pymodaq_plugins_thermospectro"}']
         assert all(step[:3] == [sys.executable, '-m', 'pip'] for step in steps)
 
-    def test_pymodaq_is_installed_first_with_a_qt_binding_if_it_is_missing(self, tmp_path):
-        steps = install_lab.commands(root=tmp_path, have_pymodaq=False)
+    def test_pymodaq_is_always_the_one_of_the_repository_installed_first(self, tmp_path):
+        """Whatever the environment has (the computers of the lab had 5.3.1 and 5.3.4): every computer gets the same one"""
+        steps = install_lab.commands(root=tmp_path, repository=tmp_path)
 
-        assert names(steps)[0] == 'install pymodaq[pyqt6]>=5.3,<5.4' and len(steps) == 4  # (PyMoDAQ alone has no Qt)
+        assert steps[:5] == install_lab.core_steps(repository=tmp_path) and len(steps) == 5 + 3
+        assert not any('>=5.3' in text or text == 'install PyQt6' for text in names(steps))  # (nothing from PyPI)
 
-    def test_another_qt_binding_can_be_chosen(self, tmp_path):
-        steps = install_lab.commands(root=tmp_path, have_pymodaq=False, qt='pyside6')
+    def test_its_qt_binding_comes_with_it(self, tmp_path):
+        steps = names(install_lab.commands(root=tmp_path, repository=tmp_path, qt='pyside6'))
 
-        assert names(steps)[0] == 'install pymodaq[pyside6]>=5.3,<5.4'
-
-    def test_a_qt_binding_is_added_to_a_pymodaq_which_has_none(self, tmp_path):
-        steps = install_lab.commands(root=tmp_path, have_pymodaq=True, have_qt=False)
-
-        assert names(steps)[0] == 'install PyQt6' and len(steps) == 4
-
-    def test_a_pymodaq_with_its_qt_binding_is_left_alone(self, tmp_path):
-        steps = install_lab.commands(root=tmp_path, have_pymodaq=True, have_qt=True)
-
-        assert len(steps) == 3 and not any('PyQt6' in text or 'pymodaq' in text.split(' -e ')[0] for text in names(steps))
+        assert steps[3].endswith('pymodaq_gui[pyside6]') and steps[4].endswith('pymodaq[pyside6]')
 
     def test_pymodaq_is_left_alone_if_it_is_not_wanted(self, tmp_path):
-        steps = install_lab.commands(pymodaq=False, root=tmp_path, have_pymodaq=False, have_qt=False)
+        steps = install_lab.commands(pymodaq=False, root=tmp_path, repository=tmp_path)
 
-        assert len(steps) == 3 and not any('pymodaq[' in text or 'PyQt6' in text for text in names(steps))
+        assert len(steps) == 3 and not any(str(tmp_path / 'packages') in text or 'PyQt6' in text for text in names(steps))
 
     def test_the_camera_and_the_usb_packages_come_before_the_plugins(self, tmp_path):
-        steps = names(install_lab.commands(camera=True, usb=True, root=tmp_path, have_pymodaq=True, have_qt=True))
+        steps = names(install_lab.commands(camera=True, usb=True, root=tmp_path, repository=tmp_path))
 
-        assert steps[0] == ' '.join(('install', *CAMERA, 'libusb-package', 'pyusb'))
-        assert steps[1].startswith('install -e ') and 'oceaninsight' in steps[1]
-
-    def test_a_binding_is_found_by_the_name_of_its_module(self, monkeypatch):
-        monkeypatch.setattr(install_lab, 'installed', lambda module: module == 'PySide6')
-
-        assert install_lab.has_qt_binding() is True
-
-        monkeypatch.setattr(install_lab, 'installed', lambda module: False)
-
-        assert install_lab.has_qt_binding() is False
+        assert steps[5] == ' '.join(('install', *CAMERA, 'libusb-package', 'pyusb'))  # (after PyMoDAQ)
+        assert steps[6].startswith('install -e ') and 'oceaninsight' in steps[6]
 
     def test_the_camera_gets_the_headless_opencv_on_linux_and_macos(self, tmp_path):
         """opencv-python (required by the Thorlabs plugin) ships a Qt 5 there, which stops PyQt6 from starting"""
         for platform in ('linux', 'darwin'):
-            steps = names(install_lab.commands(camera=True, root=tmp_path, have_pymodaq=True, have_qt=True,
-                                               platform=platform))
+            steps = names(install_lab.commands(camera=True, pymodaq=False, root=tmp_path, platform=platform))
 
             assert steps[0] == ' '.join(('install', *CAMERA))
             assert steps[-2:] == ['uninstall -y opencv-python', 'install opencv-python-headless']  # (after the plugins)
             assert steps[-3].startswith('install -e ') and len(steps) == 1 + 3 + 2
 
     def test_not_on_windows_nor_without_the_camera(self, tmp_path):
-        windows = names(install_lab.commands(camera=True, root=tmp_path, have_pymodaq=True, have_qt=True,
-                                             platform='win32'))
-        without = names(install_lab.commands(root=tmp_path, have_pymodaq=True, have_qt=True, platform='linux'))
+        windows = names(install_lab.commands(camera=True, pymodaq=False, root=tmp_path, platform='win32'))
+        without = names(install_lab.commands(pymodaq=False, root=tmp_path, platform='linux'))
 
         assert not any('opencv' in step for step in windows + without) and len(windows) == 1 + 3 and len(without) == 3
 
     def test_the_usb_packages_alone_do_not_touch_opencv(self, tmp_path):
-        steps = names(install_lab.commands(usb=True, root=tmp_path, have_pymodaq=True, have_qt=True, platform='linux'))
+        steps = names(install_lab.commands(usb=True, root=tmp_path, repository=tmp_path, platform='linux'))
 
         assert not any('opencv' in step for step in steps)
 
@@ -97,7 +78,7 @@ class TestCommands:
 
 
 class TestCore:
-    """--core: PyMoDAQ from the packages folder of the repository, not from PyPI"""
+    """PyMoDAQ from the packages folder of the repository, not from PyPI (what --core asked for: it is the default)"""
 
     def test_the_five_packages_in_the_order_of_their_dependencies(self, tmp_path):
         steps = install_lab.core_steps(repository=tmp_path)
@@ -119,18 +100,29 @@ class TestCore:
             assert set(install_lab.QT_BINDINGS) <= set(project['optional-dependencies']), name
 
     def test_the_core_comes_before_everything_else_and_replaces_the_pypi_installation(self, tmp_path):
-        steps = names(install_lab.commands(camera=True, root=tmp_path, repository=tmp_path, core=True,
-                                           have_pymodaq=False, have_qt=False, platform='win32'))
+        steps = names(install_lab.commands(camera=True, root=tmp_path, repository=tmp_path, platform='win32'))
 
         assert len(steps) == 5 + 1 + 3
         assert [step.split(' ')[1] for step in steps[:5]] == ['-e'] * 5 and 'pymodaq_utils' in steps[0]
         assert steps[5] == ' '.join(('install', *CAMERA)) and steps[6].startswith('install -e ')
         assert not any('>=5.3' in step or step == 'install PyQt6' for step in steps)
 
-    def test_without_core_nothing_of_the_repository_is_installed(self, tmp_path):
-        steps = names(install_lab.commands(root=tmp_path, repository=tmp_path, have_pymodaq=False))
+    def test_core_is_what_is_done_anyway(self, capsys):
+        """--core is kept, so that the commands written before still work"""
+        assert install_lab.main(['--dry-run']) == 0
+        default = capsys.readouterr().out
+        assert install_lab.main(['--core', '--dry-run']) == 0
 
-        assert not any(str(tmp_path / 'packages') in step for step in steps)
+        assert capsys.readouterr().out == default and default.count(f'(version {install_lab.CORE_VERSION}+lab)') == 5
+
+    def test_without_the_packages_folder_it_stops_and_says_why(self, monkeypatch, capsys, tmp_path):
+        monkeypatch.setattr(install_lab, 'REPOSITORY', tmp_path)
+        monkeypatch.setattr(install_lab.subprocess, 'run', lambda *args, **kwargs: pytest.fail('nothing is installed'))
+
+        assert install_lab.main(['--dry-run']) == 1
+
+        assert 'packages folder' in capsys.readouterr().err
+        assert install_lab.main(['--no-pymodaq', '--dry-run']) == 0  # (it is not needed then)
 
     def test_the_version_is_given_and_not_looked_for_in_git(self):
         environment = install_lab.core_environment()
@@ -157,7 +149,6 @@ class TestCore:
                     assert requirement.specifier.contains(version, prereleases=True), (project['name'], dependency)
                     checked += 1
         assert checked >= 8
-        assert Requirement(f'pymodaq{install_lab.PYMODAQ_VERSIONS}').specifier.contains(version)
 
     def test_main_gives_the_version_to_the_core_steps_only(self, monkeypatch, capsys):
         calls = []
@@ -197,10 +188,10 @@ class TestAll:
         assert install_lab.main([*arguments, '--dry-run']) == 0
         return [line.strip() for line in capsys.readouterr().out.splitlines()[1:]]  # (after the line of the environment)
 
-    def test_it_is_the_core_the_camera_and_the_usb_packages(self, capsys):
+    def test_it_is_the_camera_and_the_usb_packages(self, capsys):
         everything = self.dry_run(capsys, '--all')
 
-        assert everything == self.dry_run(capsys, '--core', '--camera', '--usb')
+        assert everything == self.dry_run(capsys, '--camera', '--usb') == self.dry_run(capsys, '--core', '--camera', '--usb')
 
     def test_it_installs_the_core_the_extras_then_the_three_plugins_in_that_order(self, capsys):
         steps = self.dry_run(capsys, '--all')
@@ -325,10 +316,8 @@ class TestTheCameraPackages:
 
         assert set(caps) == {'pymodaq', 'pymodaq_gui'}
         assert all(not spec.contains(Version('5.3.9')) for spec in caps.values())
-        lab = Version(f'{install_lab.CORE_VERSION}+lab')  # (the PyMoDAQ of the repository satisfies them: --core is kept)
+        lab = Version(f'{install_lab.CORE_VERSION}+lab')  # (the PyMoDAQ of the repository satisfies them: pip keeps it)
         assert all(spec.contains(lab) for spec in caps.values())
-        for computer in ('5.3.1', '5.3.4'):  # (the ones of the two computers of the lab)
-            assert caps['pymodaq'].contains(Version(computer))
 
     def test_the_help_says_the_versions(self, capsys):
         with pytest.raises(SystemExit):
@@ -337,8 +326,7 @@ class TestTheCameraPackages:
         text = ' '.join(capsys.readouterr().out.split())
         assert '5.0.6' in text and 'pymodaq_plugins_utils 5.3.0' in text and 'below 5.3.9' in text
 
-    def test_what_is_shown_can_be_pasted_in_a_terminal(self, capsys, monkeypatch):
-        monkeypatch.setattr(install_lab, 'installed', lambda module: True)
+    def test_what_is_shown_can_be_pasted_in_a_terminal(self, capsys):
         install_lab.main(['--camera', '--dry-run'])
 
         text = capsys.readouterr().out
@@ -346,6 +334,6 @@ class TestTheCameraPackages:
         assert 'pymodaq_plugins_thorlabs==5.0.6 ' in text  # (what needs no quotes has none)
 
     def test_the_command_itself_is_not_quoted(self):
-        steps = install_lab.commands(camera=True, have_pymodaq=True, have_qt=True, platform='win32')
+        steps = install_lab.commands(camera=True, pymodaq=False, platform='win32')
 
         assert 'pymodaq<5.3.9' in steps[0] and '"pymodaq<5.3.9"' not in steps[0]

@@ -12,7 +12,7 @@ PyMoDAQ files it changes are the two root README files (a note at the top).
 | `pymodaq_plugins_oceaninsight` | the **Seabreeze** spectrometers (Ocean Insight / Ocean Optics): pyseabreeze by default, several spectrometers at once, dark pixels removed, nm axis |
 | `environments/` | the Python packages of the two computers, and how they differ |
 | `docs/HARDWARE.md` | the drivers to install on Windows (spectrometer, Thorlabs camera, temperature controller) |
-| `install_lab.py` | installs the three plugins in the current Python environment; `--all` installs everything the lab uses (PyMoDAQ with its fixes, the camera and USB packages, the plugins) |
+| `install_lab.py` | installs PyMoDAQ of this repository (the same on every computer) and the three plugins in the current Python environment; `--all` installs everything the lab uses (PyMoDAQ with its fixes, the camera and USB packages, the plugins) |
 
 ## Put it on a computer
 
@@ -26,10 +26,10 @@ python lab/install_lab.py --all
 
 `--all` installs **everything**: PyMoDAQ from this repository (with PyQt6, `--qt` chooses another Qt binding; see "PyMoDAQ itself"
 below), the Thorlabs camera plugin and `tifffile`, `libusb-package` and `pyusb` for the pyseabreeze spectrometers, and the three
-plugins **editable** (the environment uses the files of this folder). It is the same as `--core --camera --usb`; each of
-them can be given alone, and without any of them only the three plugins are installed (and PyMoDAQ from PyPI if the
-environment has none; with the camera, on Linux and macOS, `opencv-python` is replaced by `opencv-python-headless`, see
-`docs/HARDWARE.md`). `--dry-run` shows what would be done. Then install the drivers of the instruments
+plugins **editable** (the environment uses the files of this folder). It is the same as `--camera --usb`; each of them can
+be given alone, and without any of them PyMoDAQ and the three plugins are installed (with the camera, on Linux and macOS,
+`opencv-python` is replaced by `opencv-python-headless`, see `docs/HARDWARE.md`). PyMoDAQ is always the one of this
+repository, whatever the environment had: every computer runs the same one. `--dry-run` shows what would be done. Then install the drivers of the instruments
 (`docs/HARDWARE.md`) and try, without any hardware first:
 
 ```powershell
@@ -46,9 +46,10 @@ the toolbar end the ramps at the top or at the bottom whenever you want). See th
 
 ## PyMoDAQ itself, and its fixes
 
-`install_lab.py` installs PyMoDAQ from PyPI when the environment has none, and otherwise leaves the installed one alone
-(the computers of the lab have 5.3.1 and 5.3.4, see `environments/`). This repository holds the release **5.3.8** of PyMoDAQ
-with the fixes the lab needs, in `packages/`:
+**Every computer runs the same PyMoDAQ, the one of this repository**: `install_lab.py` installs the five packages of
+`packages/` (editable, as `5.3.8+lab`, no git tag needed) in place of whatever PyMoDAQ the environment has (the computers of
+the lab had 5.3.1 and 5.3.4 from PyPI, see `environments/`), and `git pull` then updates them too. It is the release
+**5.3.8** of PyMoDAQ with the fixes the lab needs:
 
 * **a hardware initialization which failed is closed before the next one** (branch `fix/failed_hardware_init_5.3.x` of the
   PyMoDAQ repository, `control_modules/utils.py`): after a failed *Ini* (wrong or busy port, spectrometer not found...) the
@@ -59,17 +60,19 @@ with the fixes the lab needs, in `packages/`:
   a `--- Logging error ---` traceback to the console and was lost. The loggers now share one handler per file, and a rotation
   which fails (another instance of the application holds the file) no longer raises: the file is written to, and rotated the next day.
 
-These fixes are only on a computer which runs PyMoDAQ **from this repository**: `python lab/install_lab.py --core` installs
-the five packages of `packages/` (editable, as `5.3.8+lab`, no git tag needed) in place of the installed PyMoDAQ; then
-`git pull` is enough to update them too. Without `--core` the computer keeps the PyMoDAQ it has, and the fixes are not there.
+(`--core`, which asked for this before it was the default, is still accepted. `--no-pymodaq` leaves PyMoDAQ alone: for an
+environment of development, not for a computer of the lab.)
+
+To check what a computer runs: `python -m pip show pymodaq` says `Version: 5.3.8+lab` and an `Editable project location`
+in this repository.
 
 ## Update a computer
 
 ```powershell
 cd PyMoDAQ
 git pull
-python lab/install_lab.py --all               # only needed when a dependency changed, or a new command came (--no-pymodaq if
-                                              # the computer keeps the PyMoDAQ it has, plus --camera --usb if it uses them)
+python lab/install_lab.py --all               # only needed when a dependency changed, or a new command came; the first time
+                                              # after 2026-12-16 on each computer: it replaces its PyMoDAQ by the repository's
 ```
 
 (A **new command**, like `lab_export`, is created by the installation: after a `git pull` which brings one, run `install_lab.py`
