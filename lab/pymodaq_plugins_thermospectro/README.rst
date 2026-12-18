@@ -228,13 +228,13 @@ taken. The plugin keeps the last few in memory and a readout takes **the first i
 running all the time makes about 3 images per second with an exposure of 300 ms, so about 400 of them to give one when the readout time
 is 2 min, and the others are thrown away. There are four ways to ask a camera for an image every so often:
 
-* **Free-running, next image** (the default, the plugin ``Thorlabs_TSI``): as above. The readout waits for the next image: up to one
+* **Free-running, next image** (the stock plugin ``Thorlabs_TSI``, or *Continuous, next image*): as above. The readout waits for the next image: up to one
   exposure (half of it on average), then the transfer and the display; an image which comes late (more than the readout time after
   the readout) makes the next readout late too.
 * **Disarm between readouts** (the box of the unit): the acquisition is stopped after each readout and armed again for the next one, so
   that the camera runs for the time of one image only. It is what to tick when the readout time is much longer than the exposure; but
   the camera is armed and stopped for every readout, which the driver (pylablib) says may fail 0.1 to 1 % of the times.
-* **One frame per trigger**, a mode of the plugin ``Thorlabs_TSI_Trigger`` (see below): the camera is armed once and idle, and each
+* **One frame per trigger** (the default), a mode of the plugin ``Thorlabs_TSI_Trigger`` (see below): the camera is armed once and idle, and each
   readout sends a software trigger which makes one exposure. It does not run in between, nothing is armed or stopped for each readout,
   and an exposure time which is changed is the one of the next image. For readouts far apart.
 * **Continuous, newest image**, the other mode of ``Thorlabs_TSI_Trigger``: the camera runs and its images are **put in a buffer of the
@@ -243,13 +243,17 @@ is 2 min, and the others are thrown away. There are four ways to ask a camera fo
 
 **The plugin Thorlabs_TSI_Trigger** is the plugin ``Thorlabs_TSI`` (the same settings: ROI, binning, exposure, color conversion) with one
 more, **Acquisition**: *One frame per trigger* (the default), *Continuous, newest image* or *Continuous, next image* (what
-``Thorlabs_TSI`` does). Choose it as the plugin of the camera in the Dashboard, or with ``--camera-plugin Thorlabs_TSI_Trigger`` (the
-cameras are the ones of ``Thorlabs_TSI``). It needs ``pymodaq_plugins_thorlabs`` and ``pylablib`` (``python lab/install_lab.py
+``Thorlabs_TSI`` does). It is **the plugin the commands give to a Thorlabs scientific camera** (``--camera-plugin Thorlabs_TSI`` gives
+the stock one), and the mode is chosen in the settings of the camera unit, **Acquisition** (shown once the live view has taken a camera
+whose plugin has it): the unit sets it on the module of the camera when it takes it, and at once when it is changed, also during an
+experiment (the change is noted in the file). The readouts are asked once per readout time by a clock which does not wait for the
+images: in the trigger mode the exposures begin one readout time apart, and an image comes back one exposure (and its transfer) after
+its readout. A readout time less than 2 s longer than the exposure is too short for the trigger mode: a warning says so and advises the
+newest image. It needs ``pymodaq_plugins_thorlabs`` and ``pylablib`` (``python lab/install_lab.py
 --camera``) and is not listed without them. In the trigger mode leave *Disarm between readouts* unticked (it would arm the camera again
 for each readout, and a warning says so), and a change of the exposure time during an experiment makes no readout wait. The image is
 waited for after the trigger (or, in the newest image mode, for the first one to come): at most twice the exposure plus 10 s, after
-which the readout is a missed one (and the camera is initialized again as for any other). The mode is the one of the plugin: this package
-never changes it. In the trigger mode an image always takes the whole exposure to come back (the exposure begins with the readout): it is
+which the readout is a missed one (and the camera is initialized again as for any other). In the trigger mode an image always takes the whole exposure to come back (the exposure begins with the readout): it is
 for readouts far apart. With a readout time only a few seconds longer than the exposure use the newest image: nothing waits for a future
 image, the image is already there (it is up to one exposure old, and its time says so). Not tested on a camera yet: check the first
 images in the viewer of the module before a long experiment.

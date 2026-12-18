@@ -48,6 +48,10 @@ Check that it is seen: `python -c "from pylablib.devices import Thorlabs; print(
   between two readouts. The readout times and the exposure (integration) time stay as set; use it when the readouts are
   far apart (a warning says that it is not advised when there are less than 5 s between the end of a readout and the
   next one).
+* The commands give a Thorlabs scientific camera the plugin `Thorlabs_TSI_Trigger`, whose mode is chosen in the settings of
+  the camera unit (*Acquisition*). *One frame per trigger* (the default) leaves the camera idle between the readouts: it makes
+  no image that nobody takes, so none can be lost between the camera and the computer. Leave *Disarm between readouts*
+  unticked with it. `--camera-plugin Thorlabs_TSI` gives the stock plugin (the camera free-runs).
 **On Linux (and macOS), OpenCV must be the headless one.** `pymodaq_plugins_thorlabs` requires `opencv-python`, whose wheel
 ships its own Qt 5 and points Qt to it when it is imported (PyMoDAQ imports it with the plugins, before its window is made):
 PyMoDAQ and every command of the lab then stop at *Could not load the Qt platform plugin "xcb" in ".../cv2/qt/plugins" even

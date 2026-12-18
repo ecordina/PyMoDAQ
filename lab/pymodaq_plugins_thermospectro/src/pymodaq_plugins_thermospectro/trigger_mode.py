@@ -54,6 +54,10 @@ TRIGGER_PARAMS = [
 
 #: A frame is waited for after a trigger at most twice the exposure time plus this (s)
 FRAME_TIMEOUT_MARGIN = 10.0
+#: In the trigger mode each readout waits for the exposure it starts, then for the image to be read out and sent: a readout
+#: time which is less than this (s) longer than the exposure time is said to be too short (the images come late, readouts are
+#: made late or skipped): *Continuous, newest image* is then the mode to use
+TRIGGER_MIN_GAP = 2.0
 
 
 def frame_timeout(controller) -> float:
@@ -75,6 +79,25 @@ def arm_one_frame_per_trigger(controller):
     controller.start_acquisition(frames_per_trigger=1, auto_start=False, nframes=1)
 
 
+def read_new(controller) -> list:
+    """The images of the camera which were not read yet (an empty list if there are none), and they are now read
+
+    pylablib's ``read_multiple_images`` returns None when the camera made no image since it was armed, but **raises**
+    (``ValueError: need at least one array to concatenate``) when it made some and all of them were read: its range of new
+    images is asked first (``get_new_images_range``, None when there is nothing new).
+    """
+    new_range = getattr(controller, 'get_new_images_range', None)
+    if new_range is not None and new_range() is None:
+        return []
+    try:
+        frames = controller.read_multiple_images(missing_frame='skip')
+    except ValueError as e:
+        if 'at least one array' in str(e):  # (nothing new after all: the range moved in between)
+            return []
+        raise
+    return [] if frames is None else list(frames)
+
+
 def one_frame(controller) -> np.ndarray:
     """Trigger the armed camera and return the image of that exposure
 
@@ -87,11 +110,11 @@ def one_frame(controller) -> np.ndarray:
     Exception
         What the driver raises if the camera is not armed, or does not give the image in time
     """
-    controller.read_multiple_images(missing_frame='skip')
+    read_new(controller)
     controller.send_software_trigger()
     controller.wait_for_frame(since='lastread', timeout=frame_timeout(controller), error_on_stopped=True)
-    frames = controller.read_multiple_images(missing_frame='skip')
-    if frames is None or len(frames) == 0:
+    frames = read_new(controller)
+    if len(frames) == 0:
         raise RuntimeError('the camera gave no image after the trigger')
     return np.asarray(frames[-1])
 
@@ -185,10 +208,10 @@ def collect(controller, fifo: FrameFifo, timeout: float = 0.05) -> int:
     except (getattr(controller, 'TimeoutError', TimeoutError), TimeoutError):
         return 0
     when = fifo.clock()  # (the images were made a moment ago: the wait polls every millisecond)
-    frames = controller.read_multiple_images(missing_frame='skip')
-    if frames is None or len(frames) == 0:
+    frames = read_new(controller)
+    if len(frames) == 0:
         return 0
-    for frame in list(frames)[-fifo.size:]:
+    for frame in frames[-fifo.size:]:
         fifo.put(np.array(frame), when)
     return len(frames)
 
@@ -231,12 +254,22 @@ def _walk(param):
         yield from _walk(child)
 
 
-def trigger_mode_of(module) -> bool:
-    """Whether a detector module of the Dashboard is a camera in the trigger mode (its setting *Acquisition* says so)"""
+def acquisition_param(module):
+    """The setting *Acquisition* of a detector module of the Dashboard (its plugin is ``Thorlabs_TSI_Trigger``), None if it
+    has none"""
     settings = getattr(module, 'settings', None)
     if settings is None:
-        return False
+        return None
     try:
-        return any(param.name() == ACQUISITION and param.value() == ACQ_TRIGGER for param in _walk(settings))
+        return next((param for param in _walk(settings) if param.name() == ACQUISITION), None)
+    except Exception:
+        return None
+
+
+def trigger_mode_of(module) -> bool:
+    """Whether a detector module of the Dashboard is a camera in the trigger mode (its setting *Acquisition* says so)"""
+    param = acquisition_param(module)
+    try:
+        return param is not None and param.value() == ACQ_TRIGGER
     except Exception:
         return False

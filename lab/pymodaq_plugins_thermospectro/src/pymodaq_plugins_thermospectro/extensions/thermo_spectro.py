@@ -160,6 +160,7 @@ class ThermoSpectro(CustomExt):
             if isinstance(unit, CameraUnit):
                 unit.channels_changed.connect(lambda n, u=unit: self._on_channels(u, n))
                 unit.bayer_changed.connect(lambda on, u=unit: u.settings.set_bayer(on))
+                unit.acquisition_available.connect(lambda on, u=unit: u.settings.set_acquisition_available(on))
             self.units.append(unit)
         self.views = [(CameraView if isinstance(unit, CameraUnit) else UnitView)(unit, parent=self)
                       for unit in self.units]
@@ -413,6 +414,8 @@ class ThermoSpectro(CustomExt):
             unit.update_timing()
         elif kind == 'disarm':
             unit.disarm_changed()
+        elif kind == 'acquisition':
+            unit.acquisition_changed()
         elif kind == 'plot_temperature':
             view.update_definitions()
         elif kind == 'ramp':

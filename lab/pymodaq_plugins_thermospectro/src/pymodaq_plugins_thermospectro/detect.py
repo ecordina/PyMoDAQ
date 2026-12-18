@@ -6,7 +6,7 @@ are imported by the functions which need them, so that a missing driver is a not
 
 * :func:`detect_spectrometers`: the Ocean Insight spectrometers (python-seabreeze, the backend of the lab first), sorted
   by serial number;
-* :func:`detect_cameras`: the Thorlabs scientific cameras (``Thorlabs_TSI``) and the uc480 / uEye cameras (``UC480``);
+* :func:`detect_cameras`: the Thorlabs scientific cameras (``Thorlabs_TSI_Trigger``, ``Thorlabs_TSI`` when asked for) and the uc480 / uEye cameras (``UC480``);
 * :func:`detect_thermostats`: the Quantum Northwest controllers, on the serial ports of an FTDI USB-serial converter
   (nothing is ever sent to another port: other instruments of the lab may be on it; a controller on another kind of
   port is selected by hand, or given with ``--port``);
@@ -35,8 +35,12 @@ from pymodaq_plugins_thermospectro.configurations import Configuration
 BACKENDS = ('pyseabreeze', 'cseabreeze')
 #: the Thorlabs cameras with a trigger mode (plugin of this package: the same cameras as Thorlabs_TSI, one image per trigger)
 TSI_TRIGGER = 'Thorlabs_TSI_Trigger'
-#: the plugins of the cameras which are recognized (what pylablib lists), the first one is the default
-CAMERA_PLUGINS = ('Thorlabs_TSI', 'UC480', TSI_TRIGGER)
+#: the stock plugin of the Thorlabs scientific cameras (pymodaq_plugins_thorlabs): only when it is asked for (--camera-plugin)
+TSI_STOCK = 'Thorlabs_TSI'
+#: the plugins of the cameras which are recognized (what pylablib lists), the first one is the default: the Thorlabs
+#: scientific cameras are given the plugin with the trigger mode unless the stock one is asked for (its mode *Continuous,
+#: next image* is what the stock plugin does)
+CAMERA_PLUGINS = (TSI_TRIGGER, 'UC480', TSI_STOCK)
 SPECTROMETER_PLUGIN = 'Seabreeze'
 THERMOSTAT_PLUGIN = 'QNW_TC'  # the only thermal controller which is recognized
 MOCK = 'Mock'
@@ -86,7 +90,8 @@ class Options:
     mock: bool
         Every instrument is a Mock module and nothing is looked for (``--mock``)
     camera_plugin: str or None
-        The plugin of the camera (``--camera-plugin``): the one which found a camera by default, else Thorlabs_TSI
+        The plugin of the camera (``--camera-plugin``): the one which found a camera by default (Thorlabs_TSI_Trigger for
+        a Thorlabs scientific camera), else Thorlabs_TSI_Trigger
     thermostat_plugin: str
         The plugin of the thermal controllers (``--thermostat-plugin``): any actuator whose position is a temperature
     ports: tuple of str
@@ -214,8 +219,9 @@ def detect_cameras(notes: Optional[list] = None, tsi: Optional[Callable[[], Sequ
     """
     notes = [] if notes is None else notes
     cameras, problems = [], []
-    # (the cameras of Thorlabs_TSI_Trigger are the ones of Thorlabs_TSI: what is asked for names the plugin they are given to)
-    tsi_plugin = TSI_TRIGGER if plugin == TSI_TRIGGER else 'Thorlabs_TSI'
+    # (the cameras of Thorlabs_TSI_Trigger are the ones of Thorlabs_TSI: they are given the trigger plugin unless the stock one
+    # is asked for)
+    tsi_plugin = TSI_STOCK if plugin == TSI_STOCK else TSI_TRIGGER
     for family_plugin, family, lister in ((tsi_plugin, 'Thorlabs scientific cameras', tsi or _list_thorlabs_tsi),
                                           ('UC480', 'uc480 / uEye cameras', uc480 or _list_uc480)):
         if plugin in CAMERA_PLUGINS and plugin != family_plugin:

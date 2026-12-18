@@ -1756,8 +1756,12 @@ class CameraUnit(Unit):
     channels_changed: Signal(int)
         The images have not the same number of channels as before (it is emitted with the first image): the settings of the
         ROIs and the ROI manager show the choice of the channels if there are several
+    acquisition_available: Signal(bool)
+        Whether the plugin of the camera has the setting *Acquisition* (``Thorlabs_TSI_Trigger``): the settings of the unit
+        offer the choice of the mode (emitted when the unit takes the camera)
     """
     channels_changed = QtCore.Signal(int)
+    acquisition_available = QtCore.Signal(bool)
     bayer_changed = QtCore.Signal(bool)
     _n_channels = 0  # (how many channels the last image had: 0 before the first one)
     bayer_offset: Optional[tuple] = None  # (row, column) of a red pixel if the driver gives the Bayer mosaic of a color sensor
@@ -1831,10 +1835,41 @@ class CameraUnit(Unit):
         return super()._runs_between_readouts() and not trigger_mode_of(self.detector)
 
     def disarm_warning(self) -> Optional[str]:
-        if self.settings.disarm and trigger_mode_of(self.detector):
-            return (f'{self.label}: it is not needed to disarm it between the readouts in the trigger mode: the camera is '
-                    f'idle between the triggers, and it is armed again for each readout. Untick it')
+        if trigger_mode_of(self.detector):
+            if self.settings.disarm:
+                return (f'{self.label}: it is not needed to disarm it between the readouts in the trigger mode: the camera '
+                        f'is idle between the triggers, and it is armed again for each readout. Untick it')
+            if self.disarm_gap() < trigger_mode.TRIGGER_MIN_GAP:
+                return (f'{self.label}: the readout time ({self.settings.readout_time:g} s) is too short for the mode '
+                        f'"{trigger_mode.ACQ_TRIGGER}": each readout waits for the exposure it starts '
+                        f'({self.acquisition_time():g} s) and for the image to be sent, which leaves '
+                        f'{max(0., self.disarm_gap()):.1f} s (less than {trigger_mode.TRIGGER_MIN_GAP:g} s): the images '
+                        f'will come late and readouts be skipped. Make the readout time longer, or choose '
+                        f'"{trigger_mode.ACQ_NEWEST}" (Acquisition)')
         return super().disarm_warning()
+
+    def apply_acquisition(self):
+        """Set the mode chosen in the settings of the unit (*Acquisition*) on the plugin of the camera, if it has that
+        setting: the plugin stops the camera, and the next readout arms it in that mode"""
+        param = trigger_mode.acquisition_param(self.detector)
+        if param is None:
+            return
+        wanted = self.settings.acquisition
+        try:
+            if param.value() != wanted:
+                param.setValue(wanted)
+                logger.info(f'{self.detector.title}: acquisition "{wanted}"')
+        except Exception:
+            logger.exception(f'{self.detector.title}: the acquisition "{wanted}" could not be set')
+
+    def acquisition_changed(self):
+        """The mode of the camera was changed in the settings of the unit: it is set at once (also during an experiment),
+        and what is advised against is told again"""
+        if self.state != UnitState.IDLE:
+            self.apply_acquisition()
+            if self.state == UnitState.RUNNING:
+                self.journal.emit(f'{self.label}: acquisition "{self.settings.acquisition}"')
+        self.disarm_changed()
     WHAT = 'camera'
     DATA = 'image'
     DATAS = 'images'
@@ -1851,7 +1886,15 @@ class CameraUnit(Unit):
         here, see :mod:`.bayer`
 
         The LED of a Thorlabs camera (it lights when the camera is open) is switched off, whatever its sensor is.
+
+        A camera whose plugin has the setting *Acquisition* is set to the mode chosen in the settings of the unit
+        (:meth:`apply_acquisition`).
         """
+        available = trigger_mode.acquisition_param(self.detector) is not None
+        self.acquisition_available.emit(available)
+        if available:
+            self.apply_acquisition()
+            self.disarm_changed()  # (what is advised against depends on the mode, which may have just changed)
         driver = find_controller(self.detector)
         if driver is None:
             return

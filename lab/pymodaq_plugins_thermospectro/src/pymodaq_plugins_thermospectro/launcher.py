@@ -103,8 +103,9 @@ def make_parser(command: str) -> argparse.ArgumentParser:
                              'a Mock actuator with the axis Temp) and nothing is looked for')
     parser.add_argument('--camera-plugin', metavar='NAME',
                         help='the plugin of the camera (default: the one of the camera which was found, else '
-                             'Thorlabs_TSI; the cameras of the plugins Thorlabs_TSI, UC480 and Thorlabs_TSI_Trigger, '
-                             'the Thorlabs cameras with one image per trigger, are recognized)')
+                             'Thorlabs_TSI_Trigger; the Thorlabs scientific cameras are given Thorlabs_TSI_Trigger, whose '
+                             'mode is chosen in the settings of the camera (Acquisition), unless Thorlabs_TSI, the stock '
+                             'plugin, is asked for; the cameras of UC480 are recognized too)')
     parser.add_argument('--thermostat-plugin', metavar='NAME', default=detect.THERMOSTAT_PLUGIN,
                         help=f'the plugin of the thermal controllers, any actuator whose position is a temperature '
                              f'(default: {detect.THERMOSTAT_PLUGIN}, the only one which is recognized)')

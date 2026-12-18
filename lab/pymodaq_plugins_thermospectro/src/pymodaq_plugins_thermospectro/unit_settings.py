@@ -16,7 +16,7 @@ from pymodaq_gui.parameter import Parameter
 
 from pymodaq_plugins_thermospectro.ramp import (END_AT_FINAL, END_AT_INITIAL, BackMode, BackSpec, Phase, RampMode,
                                                 RampProgram, RampSpec, format_duration, make_program)
-from pymodaq_plugins_thermospectro import camera
+from pymodaq_plugins_thermospectro import camera, trigger_mode
 from pymodaq_plugins_thermospectro.camera import RectRoi, default_rect_rois
 from pymodaq_plugins_thermospectro.rois import DEFAULT_AGGREGATION, MODES, Roi, default_rois
 
@@ -225,6 +225,7 @@ def _unit_definition(number: int, rois: Sequence[Roi], enabled: bool, kind: str,
                 f'the {what} is woken up by each of them. Not advised when the readout time is less than '
                 f'{DISARM_MIN_GAP:g} s longer than the {"exposure" if cam else "integration"} time. Can be changed during '
                 f'an experiment'},
+    ] + (ACQUISITION_LEAVES if cam else []) + [
         {'title': 'Intensity unit:', 'name': 'intensity_units', 'type': 'str', 'value': DEFAULT_INTENSITY_UNITS,
          'tip': f'The unit of what the {what} measures (the instrument does not say): A.U. (arbitrary units) unless '
                 'you write another one (counts, V...). It is shown in the plots and saved with the data. What is '
@@ -801,7 +802,7 @@ class UnitSettings:
         -------
         (kind, key) or None
             None if the parameter is not one of this unit, or the program is changing it itself. The kinds are
-            ``enabled``, ``modules``, ``integration``, ``readout``, ``disarm``, ``units`` (key: the intensity unit or the division by
+            ``enabled``, ``modules``, ``integration``, ``readout``, ``disarm``, ``acquisition``, ``units`` (key: the intensity unit or the division by
             the integration time), ``record``, ``plot_temperature``, ``ramp`` (key: the name of the field) and, for the ROIs (key: the name of the ROI) ``roi_edges``, ``roi_name``, ``roi_record``,
             ``roi_plot``, ``roi_aggregation``, ``roi_channels``
         """
@@ -830,6 +831,8 @@ class UnitSettings:
             return 'readout', None
         if head == 'disarm':
             return 'disarm', None
+        if head == 'acquisition':
+            return 'acquisition', None
         if head == 'record':
             return 'record', path[-1]
         if head == 'ramp' and len(path) == 2:
@@ -854,12 +857,26 @@ class UnitSettings:
                     continue  # what is plotted can be changed during the experiment
                 if path == ('integration_time',):
                     continue  # so can the integration time: it is saved with each measurement
-                if path in (('restart_after',), ('restart_attempts',), ('keep_trying',), ('disarm',)):
-                    continue  # and when to restart the detector, and how many times, and whether it is disarmed
+                if path in (('restart_after',), ('restart_attempts',), ('keep_trying',), ('disarm',), ('acquisition',)):
+                    continue  # and when to restart the detector, how many times, whether it is disarmed, how a camera is read
                 leaf.setOpts(enabled=not locked)
             for key in self.roi_keys:
                 self.param.child('rois', key).setOpts(removable=not locked)
 
+
+ACQUISITION_LEAVES = [
+    {'title': 'Acquisition:', 'name': 'acquisition', 'type': 'list',
+     'limits': [trigger_mode.ACQ_TRIGGER, trigger_mode.ACQ_NEWEST, trigger_mode.ACQ_CONTINUOUS],
+     'value': trigger_mode.ACQ_TRIGGER, 'visible': False,
+     'tip': f'Only for a camera of the plugin Thorlabs_TSI_Trigger (the default one of the Thorlabs scientific cameras): how '
+            f'it is read. One frame per trigger: the camera is idle between the readouts and each readout triggers one '
+            f'exposure (nothing is made, nor lost, in between): for readouts far apart; a readout time less than '
+            f'{trigger_mode.TRIGGER_MIN_GAP:g} s longer than the exposure time is too short for it (a warning says so). '
+            f'Continuous, newest image: the camera runs, the last 5 images are kept and a readout takes the newest one at '
+            f'once: for readouts a few seconds apart. Continuous, next image: the camera runs and a readout waits for the '
+            f'next image (what the plugin Thorlabs_TSI does). It is set on the module of the camera. Can be changed during '
+            f'an experiment'},
+]
 
 RGB_CHOICE = 'RGB (raw counts, interpolated)'
 BAYER_CHOICE = 'Bayer (1 channel mosaic)'
@@ -936,6 +953,18 @@ class CameraSettings(UnitSettings):
         """The missing colors of the RGB images of a color camera are interpolated (the default)"""
         leaf = self.param.names.get('bayer_interpolate')  # (a tree saved by an older version has none)
         return leaf is None or bool(leaf.value())
+
+    @property
+    def acquisition(self) -> str:
+        """How the camera is read (the setting *Acquisition* of the plugin Thorlabs_TSI_Trigger): ``ACQ_TRIGGER``
+        (the default), ``ACQ_NEWEST`` or ``ACQ_CONTINUOUS`` of :mod:`.trigger_mode`"""
+        leaf = self.param.names.get('acquisition')  # (a tree saved by an older version has none)
+        return str(leaf.value()) if leaf is not None else trigger_mode.ACQ_TRIGGER
+
+    def set_acquisition_available(self, available: bool):
+        """The plugin of the camera has the setting *Acquisition*: the choice of the mode is offered"""
+        if 'acquisition' in self.param.names:
+            self.param.child('acquisition').setOpts(visible=bool(available))
 
     def set_bayer(self, available: bool):
         """The camera gives the raw mosaic of a color sensor: the choice of what is shown and recorded is offered"""

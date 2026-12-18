@@ -190,9 +190,9 @@ class TestCameras:
     def test_thorlabs_scientific_cameras_are_listed_by_their_serial_number(self):
         found = detect_cameras([], lambda: ['08365', '08366'], lambda: [])
 
-        assert found == [Camera('Thorlabs_TSI', '08365', 'Thorlabs scientific camera 08365'),
-                         Camera('Thorlabs_TSI', '08366', 'Thorlabs scientific camera 08366')]
-        assert found[0].plugin == 'Thorlabs_TSI' and found[0].serial == '08365'
+        assert found == [Camera('Thorlabs_TSI_Trigger', '08365', 'Thorlabs scientific camera 08365'),
+                         Camera('Thorlabs_TSI_Trigger', '08366', 'Thorlabs scientific camera 08366')]
+        assert found[0].plugin == 'Thorlabs_TSI_Trigger' and found[0].serial == '08365'
 
     def test_uc480_cameras_are_records(self):
         found = detect_cameras([], lambda: [], lambda: [TsiRecord(1, 'DCC1545M', '4102912345')])
@@ -202,7 +202,7 @@ class TestCameras:
     def test_the_two_families_together_thorlabs_first(self):
         found = detect_cameras([], lambda: ['08365'], lambda: [TsiRecord(1, 'UI-1220', '4100000001')])
 
-        assert [(c.plugin, c.serial) for c in found] == [('Thorlabs_TSI', '08365'), ('UC480', '4100000001')]
+        assert [(c.plugin, c.serial) for c in found] == [('Thorlabs_TSI_Trigger', '08365'), ('UC480', '4100000001')]
 
     def test_a_missing_driver_does_not_hide_the_other_family(self):
         def no_pylablib():
@@ -259,7 +259,8 @@ class TestCameras:
         monkeypatch.setitem(sys.modules, 'pylablib', types.ModuleType('pylablib'))
         monkeypatch.setitem(sys.modules, 'pylablib.devices', devices)
 
-        assert [(c.plugin, c.serial) for c in detect_cameras()] == [('Thorlabs_TSI', '08365'), ('UC480', '4100000001')]
+        assert [(c.plugin, c.serial) for c in detect_cameras()] == [('Thorlabs_TSI_Trigger', '08365'),
+                                                                    ('UC480', '4100000001')]
 
     def test_pylablib_which_is_not_installed(self, monkeypatch):
         monkeypatch.setitem(sys.modules, 'pylablib', None)
@@ -525,7 +526,7 @@ class TestDetectAll:
 SPECTROMETERS = [Spectrometer('FLMS10000', 'FLAME-S', 'pyseabreeze', '<SeaBreezeDevice FLAME-S:FLMS10000>'),
                  Spectrometer('FLMS20000', 'FLAME-T', 'pyseabreeze', '<SeaBreezeDevice FLAME-T:FLMS20000>')]
 THERMOSTATS = [Thermostat('COM5', '9.1'), Thermostat('COM6', '2.6.04')]
-CAMERAS = [Camera('Thorlabs_TSI', '08365', 'Thorlabs scientific camera 08365')]
+CAMERAS = [Camera('Thorlabs_TSI_Trigger', '08365', 'Thorlabs scientific camera 08365')]
 
 
 def combinations():
@@ -563,7 +564,7 @@ class TestPlan:
                 assert spec.settings == {'port': THERMOSTATS[index].port} and THERMOSTATS[index].port in spec.found
         if configuration.camera:
             spec = result.module('Camera1')
-            assert (spec.kind, spec.plugin, spec.dim) == ('camera', 'Thorlabs_TSI', 'DAQ2D')
+            assert (spec.kind, spec.plugin, spec.dim) == ('camera', 'Thorlabs_TSI_Trigger', 'DAQ2D')
             assert spec.recognized is camera
             assert spec.settings == ({'serial': '08365', 'index': 0} if camera else {})
         else:
@@ -721,7 +722,7 @@ class TestPlan:
     def test_the_default_plugin_of_the_camera_when_none_is_found(self):
         spec = plan(CONFIGURATIONS['camera'], Detections()).module('Camera1')
 
-        assert (spec.plugin, spec.recognized) == ('Thorlabs_TSI', False)
+        assert (spec.plugin, spec.recognized) == ('Thorlabs_TSI_Trigger', False)
         assert 'Camera1: no camera was recognized' in spec.instruction and '--camera-plugin' in spec.instruction
 
     def test_the_plugin_of_the_camera_can_be_chosen(self):
@@ -750,10 +751,17 @@ class TestPlan:
 
         assert found == [Camera('Thorlabs_TSI_Trigger', '08365', 'Thorlabs scientific camera 08365')]  # (not the uc480 one)
 
-    def test_without_a_choice_the_thorlabs_cameras_are_of_the_stock_plugin(self):
+    def test_without_a_choice_the_thorlabs_cameras_are_of_the_trigger_plugin(self):
+        """Its mode is chosen in the settings of the camera (Acquisition); "Continuous, next image" is the stock plugin"""
         found = detect_cameras([], lambda: ['08365'], lambda: [])
 
-        assert [c.plugin for c in found] == ['Thorlabs_TSI']
+        assert [c.plugin for c in found] == ['Thorlabs_TSI_Trigger']
+
+    def test_the_stock_plugin_of_the_thorlabs_cameras_can_still_be_asked_for(self):
+        found = detect_cameras([], lambda: ['08365'], lambda: [TsiRecord(1, 'UI-1220', '4100000001')],
+                               plugin='Thorlabs_TSI')
+
+        assert found == [Camera('Thorlabs_TSI', '08365', 'Thorlabs scientific camera 08365')]
 
     def test_the_trigger_plugin_of_the_camera_can_be_chosen(self):
         found = Detections(cameras=[Camera('Thorlabs_TSI_Trigger', '08365', 'Zelux')])

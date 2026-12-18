@@ -263,6 +263,13 @@ readout arms it again (the readouts are still asked once per readout time, with 
 unit). It can be changed during an experiment. It is not advised when the readout time is less than 5 s longer than the
 exposure (integration) time times the averages: a warning is given then.
 
+**Acquisition** (a camera of the plugin `Thorlabs_TSI_Trigger`, the one the commands give to a Thorlabs scientific camera; shown once
+the live view has taken it): *One frame per trigger* (the default: the camera is idle between the readouts, each readout triggers one
+exposure; a warning says when the readout time is less than 2 s longer than the exposure), *Continuous, newest image* (the camera runs,
+a readout takes the newest of the last 5 images at once: for readouts a few seconds apart) or *Continuous, next image* (what the stock
+plugin does). It is set on the module of the camera, and can be changed during an experiment. In the trigger mode leave *Disarm between
+readouts* unticked.
+
 **Color camera, raw counts.** For a camera with a color (Bayer) sensor the extension asks the driver for the raw counts of the ADC (no white balance, no color matrix, nothing clipped) and gives the driver back its own conversion when the live view stops. Two settings of the camera unit say what the mosaic becomes: *Show the Bayer image as* (default: RGB) and *Record the Bayer image as* (default: Bayer, the 1 channel mosaic exactly as the sensor measured it). RGB means red, green and blue interpolated from the mosaic (mean of the measured neighbours of each color, the measured pixels keep their count, float). The ROIs are measured on what is shown. The file says (attribute `camera_info`) that the counts are raw, the Bayer phase and the format of the images. A monochrome camera is left as it is.
 
 ### A spectrometer or a camera which is lost

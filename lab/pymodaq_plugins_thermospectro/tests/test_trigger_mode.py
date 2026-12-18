@@ -101,17 +101,74 @@ class FakeTLCamera:
                 raise TimeoutError('no frame')
             time.sleep(0.001)
 
+    def get_new_images_range(self):
+        """As pylablib: None when there is no image which was not read"""
+        with self.lock:
+            return (self.read, self.acquired) if self.armed and self.acquired > self.read else None
+
     def read_multiple_images(self, rng=None, peek=False, missing_frame='skip', return_info=False, return_rng=False):
+        """As pylablib 1.4: None when no image was made since the camera was armed, and an error (not an empty array) when
+        images were made and all of them were read"""
         if not self.armed:
             return None
         with self.lock:
+            if self.acquired == 0:
+                return None
+            if self.read == self.acquired:
+                raise ValueError('need at least one array to concatenate')
             new, self.read = self.frames[self.read:self.acquired], self.acquired
-        return np.array(new) if new else np.zeros((0,) + SHAPE, dtype=np.uint16)
+        return np.array(new)
 
 
 @pytest.fixture
 def camera():
     return FakeTLCamera()
+
+
+class TestReadingWhatIsNew:
+    """pylablib raises when every image was read: what is new is asked first (it happened on the first camera it was tried on)"""
+
+    def test_nothing_made_since_it_was_armed(self, camera):
+        tm.arm_one_frame_per_trigger(camera)
+
+        assert tm.read_new(camera) == []
+
+    def test_everything_was_read(self, camera):
+        tm.arm_one_frame_per_trigger(camera)
+        tm.one_frame(camera)
+
+        with pytest.raises(ValueError):
+            camera.read_multiple_images(missing_frame='skip')  # (what the driver does)
+        assert tm.read_new(camera) == []
+
+    def test_the_new_images_are_read(self, camera):
+        tm.arm_one_frame_per_trigger(camera)
+        camera.send_software_trigger()
+        camera.wait_for_frame(timeout=5.)
+
+        assert len(tm.read_new(camera)) == 1 and tm.read_new(camera) == []
+
+    def test_a_driver_without_the_range_is_read_and_an_empty_read_is_nothing(self):
+        class Driver:
+            def read_multiple_images(self, missing_frame='skip'):
+                raise ValueError('need at least one array to concatenate')
+
+        assert tm.read_new(Driver()) == []
+
+    def test_another_error_of_the_driver_is_not_hidden(self):
+        class Driver:
+            def read_multiple_images(self, missing_frame='skip'):
+                raise ValueError('the camera is not armed')
+
+        with pytest.raises(ValueError):
+            tm.read_new(Driver())
+
+    def test_readouts_after_readouts_in_the_trigger_mode(self, camera):
+        tm.arm_one_frame_per_trigger(camera)
+
+        frames = [tm.grab_triggered(camera) for _ in range(4)]  # (the second one raised on the camera)
+
+        assert all(frame.shape[:2] == (1, 1) for frame in frames)
 
 
 class TestTheDriverIsAskedForOneImagePerTrigger:
@@ -512,7 +569,7 @@ class TestTheUnitKnowsTheMode:
 
     def test_the_wait_is_there_in_the_continuous_mode(self, bench):
         from test_camera_exposure import change, run, wait_run
-        bench.camera.settings.child(tm.ACQUISITION).setValue(tm.ACQ_CONTINUOUS)
+        bench.settings.child('acquisition').setValue(tm.ACQ_CONTINUOUS)  # (the unit sets it on the camera)
         run(bench, readout=3.)
         wait_run(bench, 1)
 
@@ -537,7 +594,101 @@ class TestTheUnitKnowsTheMode:
         assert message and 'not needed' not in message and 'so close' in message
 
     def test_nothing_to_say_when_it_is_not_disarmed(self, bench):
+        bench.settings.child('readout_time').setValue(10.)  # (0.1 s is too short for the trigger mode: it is told)
+
         assert bench.unit.disarm_warning() is None
+
+
+class TestTheModeIsChosenInTheUnit:
+    """The setting *Acquisition* of the camera unit: offered when the plugin has it, set on the module of the camera, and a
+    warning when the readout time is too short for one frame per trigger"""
+
+    @pytest.fixture
+    def bench(self, qtbot):
+        from test_camera import Bench
+        bench = Bench(qtbot)
+        bench.camera.settings.addChild(dict(tm.TRIGGER_PARAMS[0], value=tm.ACQ_CONTINUOUS))
+        bench.offered = []
+        bench.unit.acquisition_available.connect(bench.offered.append)
+        yield bench
+        from pymodaq_plugins_thermospectro.unit import UnitState
+        if bench.unit.state != UnitState.IDLE:
+            bench.unit._release()
+
+    @staticmethod
+    def live(bench, readout=3.):
+        bench.settings.child('readout_time').setValue(readout)
+        bench.unit.start_live(time.time())
+        bench.qtbot.waitUntil(lambda: bench.unit.ready, timeout=10000)
+
+    def test_one_frame_per_trigger_is_the_default_and_it_is_hidden_until_a_camera_has_it(self, bench):
+        leaf = bench.settings.child('acquisition')
+
+        assert bench.settings.acquisition == tm.ACQ_TRIGGER and leaf.opts['visible'] is False
+        assert list(leaf.opts['limits']) == [tm.ACQ_TRIGGER, tm.ACQ_NEWEST, tm.ACQ_CONTINUOUS]
+
+    def test_the_camera_is_set_to_it_when_the_unit_takes_it_and_the_choice_is_offered(self, bench):
+        self.live(bench)
+
+        assert bench.offered == [True]
+        assert bench.camera.settings[tm.ACQUISITION] == tm.ACQ_TRIGGER
+        bench.settings.set_acquisition_available(True)
+        assert bench.settings.child('acquisition').opts['visible'] is True
+
+    def test_a_camera_without_the_setting_is_not_offered_the_choice(self, qtbot):
+        from test_camera import Bench
+        bench = Bench(qtbot)
+        offered = []
+        bench.unit.acquisition_available.connect(offered.append)
+        try:
+            self.live(bench)
+            assert offered == [False]
+        finally:
+            bench.unit._release()
+
+    def test_a_change_is_set_on_the_camera_at_once_and_noted_during_an_experiment(self, bench):
+        from test_camera_exposure import run, wait_run
+        run(bench, readout=3.)
+        wait_run(bench, 1)
+        bench.settings.child('acquisition').setValue(tm.ACQ_NEWEST)
+
+        assert bench.settings.classify(bench.settings.child('acquisition')) == ('acquisition', None)
+        bench.unit.acquisition_changed()  # (what the extension does)
+
+        assert bench.camera.settings[tm.ACQUISITION] == tm.ACQ_NEWEST
+        assert any('Continuous, newest image' in text for text in bench.journal)
+
+    def test_it_can_be_changed_during_an_experiment(self, bench):
+        bench.settings.lock(True)
+
+        assert bench.settings.child('acquisition').opts['enabled'] is not False
+
+    def test_a_readout_time_too_short_for_the_trigger_mode_is_told(self, bench):
+        bench.settings.child('integration_time').setValue(400.)
+        self.live(bench, readout=2.)
+
+        message = bench.unit.disarm_warning()
+
+        assert message and 'too short' in message and tm.ACQ_NEWEST in message
+        assert any('too short' in notice for notice in bench.notices)
+
+    def test_a_long_enough_readout_time_is_not(self, bench):
+        bench.settings.child('integration_time').setValue(400.)
+        self.live(bench, readout=120.)
+
+        assert bench.unit.disarm_warning() is None
+
+    def test_nor_is_a_short_one_in_the_other_modes(self, bench):
+        bench.settings.child('acquisition').setValue(tm.ACQ_NEWEST)
+        self.live(bench, readout=0.5)
+
+        assert bench.unit.disarm_warning() is None
+
+    def test_a_tree_saved_before_it_existed_is_one_frame_per_trigger(self, bench):
+        bench.settings.child('acquisition').remove()
+
+        assert bench.settings.acquisition == tm.ACQ_TRIGGER
+        bench.settings.set_acquisition_available(True)  # (nothing to show: no error)
 
 
 # ----------------------------------------------------------------------------------------------------------------------
