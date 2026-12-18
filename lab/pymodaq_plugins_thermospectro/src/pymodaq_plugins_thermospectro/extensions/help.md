@@ -184,6 +184,11 @@ For each unit, a small plot of the **spectrum** (the **image** of a camera) with
 window, plots, settings and saving, can be **closed at any time and opened again from the Plots menu**. *Plot the
 last* limits how much of the time axis is drawn.
 
+The curves over time are drawn as **lines, points (one per measurement), or both**: *Draw the ROIs as* in the settings of
+each unit, or a right click on its plot, *Draw the curves as*, where the **size of the points** is chosen too (1 to 12 pixels,
+5 at first, for that plot). It can be changed during an experiment; only the plot changes, not what is saved. The points of the
+set-point are hollow.
+
 ## What is recorded
 
 Each readout saves the ROIs and the temperature; the **whole spectrum** (image) only every *Full spectrum every* (*Full image

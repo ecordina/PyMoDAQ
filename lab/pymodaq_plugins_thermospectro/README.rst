@@ -39,7 +39,10 @@ For each spectrometer and for the camera, a *unit*:
   tab). The **units** are kept (the intensity unit you give, per ms of integration if you ask for the values to be divided
   by the integration time). **``lab_export FILE.h5``** turns the file into csv files, tif files (T, C, Y, X) and a text;
 * the plots: the spectrum (the image of the camera) with its ROIs, and the ROIs over time with the temperature on top of
-  them on its own scale. Every plot can be closed at any time and opened again.
+  them on its own scale. Every plot can be closed at any time and opened again. The curves over time are drawn as
+  **lines, points (one per measurement), or both**: *Draw the ROIs as* in the settings of each unit, or a right click on
+  its plot, *Draw the curves as*, where the **size of the points** is chosen too (1 to 12 pixels) (also during an
+  experiment; only the plot changes, not what is saved; the set-point of the temperature has hollow points).
 
 The ramp is made by sending the thermal controller a new set-point every second (like PyMoDAQ's *Ramping* extension),
 so any actuator whose position is a temperature can be used; a held temperature is sent once, the controller holds it.

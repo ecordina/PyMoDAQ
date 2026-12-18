@@ -418,6 +418,8 @@ class ThermoSpectro(CustomExt):
             unit.acquisition_changed()
         elif kind == 'plot_temperature':
             view.update_definitions()
+        elif kind == 'plot_style':
+            view.set_plot_style(settings.plot_style)
         elif kind == 'ramp':
             settings.refresh_ramp()
         elif kind == 'roi_edges':

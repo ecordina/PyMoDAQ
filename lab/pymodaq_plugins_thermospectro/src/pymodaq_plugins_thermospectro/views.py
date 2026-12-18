@@ -70,6 +70,8 @@ class UnitView(QtCore.QObject):
         self.spectrum_dock.addWidget(self.spectrum_plot)
 
         self.curves_plot = CurvesPlot('time', 'min', 'ROIs: mean of the pixels', self.unit.value_units)
+        self.curves_plot.set_style(self.unit.settings.plot_style)
+        self.curves_plot.style_requested.connect(self._on_style_requested)
         self.toggles = PlotToggles()
         self.toggles.toggled.connect(lambda name, plotted: self.plot_toggled.emit(self.number, name, plotted))
         container = QtWidgets.QWidget()
@@ -176,6 +178,18 @@ class UnitView(QtCore.QObject):
             if show_temperature else [])
         self.set_title()
         self._marker = None
+
+    def set_plot_style(self, style: str):
+        """Draw the curves of the ROIs (and the temperature) as lines, points, or both (see CURVE_STYLES)"""
+        self.curves_plot.set_style(style)
+
+    def _on_style_requested(self, style: str):
+        """Chosen in the menu of the plot: it is the setting of the unit, which the extension follows"""
+        leaf = self.unit.settings.param.names.get('plot_style')
+        if leaf is not None:
+            leaf.setValue(style)
+        else:  # (a tree saved by an older version: the plot alone)
+            self.set_plot_style(style)
 
     @staticmethod
     def plottable(roi) -> bool:

@@ -1268,6 +1268,22 @@ class TestPlotButtons:
         assert ext.view(1).toggles.button('temperature').isChecked()
         assert ext.view(1).curves_plot.has_secondary_scale
 
+    def test_the_curves_are_drawn_as_points_from_the_setting_or_the_menu_of_the_plot(self, ext, qtbot):
+        from pymodaq_plugins_thermospectro.widgets import LINES, POINTS
+        ext.unit(1).settings.child('plot_style').setValue(POINTS)
+
+        plot = ext.view(1).curves_plot
+        assert plot.style == POINTS and all(curve.opts['symbol'] == 'o' for curve in plot.curves + plot.secondary_curves)
+        assert ext.view(2).curves_plot.style == LINES  # (the other unit)
+
+        run(qtbot, ext, **SLOW)
+        ext.view(1).curves_plot.style_actions[LINES].trigger()  # (during an experiment too)
+
+        assert ext.unit(1).settings.plot_style == LINES and plot.style == LINES
+        assert all(curve.opts['symbol'] is None for curve in plot.curves)
+        assert ext.run_active
+        end_run(qtbot, ext)
+
     def test_hiding_does_not_restart_the_plot_nor_stop_the_recording(self, ext, qtbot):
         ext.start_monitoring()
         wait_for(qtbot, lambda: ext.unit(1).n_measurements >= 3)

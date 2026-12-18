@@ -13,6 +13,11 @@ PALETTE = ['#1f77b4', '#ff7f0e', '#2ca02c', '#9467bd', '#8c564b',
            '#17becf', '#bcbd22', '#7f7f7f', '#e377c2', '#aec7e8']
 #: The color of the temperature, on the scale at the right of the plots
 TEMPERATURE_COLOR = '#d62728'
+#: How the curves of the ROIs (and of the temperature) are drawn: the choices of "Draw the ROIs as"
+CURVE_STYLES = ('Lines', 'Points', 'Lines and points')
+LINES, POINTS, LINES_AND_POINTS = CURVE_STYLES
+POINT_SIZES = (1, 2, 3, 5, 8, 12)  # (pixels) the sizes of the points offered in the menu of the plot
+POINT_SIZE = 5  # (pixels) the one at first
 
 
 def roi_color(index: int) -> str:
@@ -354,18 +359,24 @@ class SpectrumPlot(pg.PlotWidget):
 class CurvesPlot(pg.PlotWidget):
     """Curves following the ROIs in time, with a legend, and a second scale at the right for the temperature
 
-    The x values (the time) are increasing: the curves are clipped to the view and downsampled.
+    The x values (the time) are increasing: the curves are clipped to the view and downsampled. They are drawn as lines
+    joining the measurements, as a point for each one, or both (:meth:`set_style`): the right click menu of the plot
+    offers the three, and asks for one with :attr:`style_requested`.
 
     Parameters
     ----------
     x_label, x_units, y_label, y_units: str
     """
+    style_requested = QtCore.Signal(str)  # one of CURVE_STYLES, chosen in the menu of the plot
+    point_size_changed = QtCore.Signal(int)  # the size of the points was chosen in the menu of the plot (pixels)
 
     def __init__(self, x_label: str = '', x_units: str = '', y_label: str = '', y_units: str = '', parent=None):
         super().__init__(parent=parent)
         self.curves: list[pg.PlotDataItem] = []
         self.secondary_curves: list[pg.PlotDataItem] = []
         self._right: Optional[pg.ViewBox] = None
+        self.style = LINES
+        self.point_size = POINT_SIZE
         self.setMinimumHeight(80)
         item = self.getPlotItem()
         item.setMenuEnabled(True)
@@ -375,14 +386,75 @@ class CurvesPlot(pg.PlotWidget):
         for axis in ('left', 'bottom'):
             item.getAxis(axis).enableAutoSIPrefix(False)
         self.legend = item.addLegend(offset=(5, 5), labelTextSize='8pt')
+        self.style_menu = item.getViewBox().menu.addMenu('Draw the curves as')
+        group = QtGui.QActionGroup(self.style_menu)
+        self.style_actions: dict[str, QtGui.QAction] = {}
+        for style in CURVE_STYLES:
+            action = self.style_menu.addAction(style)
+            action.setCheckable(True)
+            action.setChecked(style == self.style)
+            group.addAction(action)
+            action.triggered.connect(lambda checked=True, chosen=style: self.style_requested.emit(chosen))
+            self.style_actions[style] = action
+        self.style_menu.addSection('Size of the points')
+        sizes = QtGui.QActionGroup(self.style_menu)
+        self.size_actions: dict[int, QtGui.QAction] = {}
+        for size in POINT_SIZES:
+            action = self.style_menu.addAction(f'{size} px')
+            action.setCheckable(True)
+            action.setChecked(size == self.point_size)
+            sizes.addAction(action)
+            action.triggered.connect(lambda checked=True, chosen=size: self.set_point_size(chosen))
+            self.size_actions[size] = action
 
-    @staticmethod
-    def _make_curve(name: str, color: str, dashed: bool, clip: bool = True) -> pg.PlotDataItem:
-        style = QtCore.Qt.PenStyle.DashLine if dashed else QtCore.Qt.PenStyle.SolidLine
-        curve = pg.PlotDataItem(pen=pg.mkPen(color, width=1.5, style=style), name=name, connect='finite')
+    def _make_curve(self, name: str, color: str, dashed: bool, clip: bool = True) -> pg.PlotDataItem:
+        curve = pg.PlotDataItem(name=name, connect='finite')
+        curve.lab_look = (color, dashed)  # (what its style is made of)
+        self._draw(curve)
         curve.setClipToView(clip)
         curve.setDownsampling(auto=True, method='peak')
         return curve
+
+    def _draw(self, curve: pg.PlotDataItem):
+        """Give the curve the style of the plot: a line, and/or a point at each measurement (hollow for a dashed curve)"""
+        color, dashed = curve.lab_look
+        line = QtCore.Qt.PenStyle.DashLine if dashed else QtCore.Qt.PenStyle.SolidLine
+        curve.setPen(None if self.style == POINTS else pg.mkPen(color, width=1.5, style=line))
+        if self.style == LINES:
+            curve.setSymbol(None)
+        else:
+            curve.setSymbol('o')
+            curve.setSymbolSize(self.point_size)
+            curve.setSymbolPen(pg.mkPen(color, width=1))
+            curve.setSymbolBrush(None if dashed else pg.mkBrush(color))
+
+    def set_style(self, style: str):
+        """Draw all the curves, those of now and the next ones, as lines, points, or both (one of CURVE_STYLES)"""
+        if style not in CURVE_STYLES:
+            raise ValueError(f'{style} is not one of {CURVE_STYLES}')
+        self.style = style
+        self.style_actions[style].setChecked(True)
+        for curve in self.curves + self.secondary_curves:
+            self._draw(curve)
+        for sample, _ in self.legend.items:
+            sample.update()
+
+    def set_point_size(self, size: int):
+        """The size of the points, in pixels (when the curves are drawn with points), for the curves of now and the
+        next ones"""
+        size = int(size)
+        if size <= 0:
+            raise ValueError(f'A size of points must be positive, not {size}')
+        changed = size != self.point_size
+        self.point_size = size
+        if size in self.size_actions:
+            self.size_actions[size].setChecked(True)
+        for curve in self.curves + self.secondary_curves:
+            self._draw(curve)
+        for sample, _ in self.legend.items:
+            sample.update()
+        if changed:
+            self.point_size_changed.emit(size)
 
     def set_value_label(self, text: str, units: str = ''):
         """What the axis at the left says the curves are, and their units"""

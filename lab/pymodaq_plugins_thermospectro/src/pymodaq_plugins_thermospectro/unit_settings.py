@@ -19,6 +19,7 @@ from pymodaq_plugins_thermospectro.ramp import (END_AT_FINAL, END_AT_INITIAL, Ba
 from pymodaq_plugins_thermospectro import camera, trigger_mode
 from pymodaq_plugins_thermospectro.camera import RectRoi, default_rect_rois
 from pymodaq_plugins_thermospectro.rois import DEFAULT_AGGREGATION, MODES, Roi, default_rois
+from pymodaq_plugins_thermospectro.widgets import CURVE_STYLES, LINES
 
 NONE = 'None'  # nothing selected in a list of modules
 SPECTROMETER = 'spectrometer'  # the kinds of unit: a 1D detector...
@@ -268,6 +269,10 @@ def _unit_definition(number: int, rois: Sequence[Roi], enabled: bool, kind: str,
         ]},
         {'title': 'Plot the temperature:', 'name': 'plot_temperature', 'type': 'bool', 'value': True,
          'tip': 'Show the temperature on the plot of the ROIs, on its own scale (at the right)'},
+        {'title': 'Draw the ROIs as:', 'name': 'plot_style', 'type': 'list', 'limits': list(CURVE_STYLES), 'value': LINES,
+         'tip': 'How the curves of the plot of the ROIs (and the temperature) are drawn: lines joining the measurements, '
+                'a point for each measurement (a hollow one for the set-point), or both. Also in the menu of the plot '
+                '(right click). Only the plot: nothing changes in what is saved. Can be changed during an experiment'},
         {'title': 'ROIs:', 'name': 'rois', 'type': 'group', 'expanded': False,
          'tip': 'The same ROIs as in the ROI manager (the tab next to the settings), which is the easier way to set '
                 'them up',
@@ -477,6 +482,12 @@ class UnitSettings:
     @property
     def plot_temperature(self) -> bool:
         return bool(self.param['plot_temperature'])
+
+    @property
+    def plot_style(self) -> str:
+        """How the curves of the ROIs are drawn, one of CURVE_STYLES (lines in a tree saved by an older version)"""
+        leaf = self.param.names.get('plot_style')
+        return leaf.value() if leaf is not None and leaf.value() in CURVE_STYLES else LINES
 
     @property
     def run_ramp(self) -> bool:
@@ -803,7 +814,7 @@ class UnitSettings:
         (kind, key) or None
             None if the parameter is not one of this unit, or the program is changing it itself. The kinds are
             ``enabled``, ``modules``, ``integration``, ``readout``, ``disarm``, ``acquisition``, ``units`` (key: the intensity unit or the division by
-            the integration time), ``record``, ``plot_temperature``, ``ramp`` (key: the name of the field) and, for the ROIs (key: the name of the ROI) ``roi_edges``, ``roi_name``, ``roi_record``,
+            the integration time), ``record``, ``plot_temperature``, ``plot_style``, ``ramp`` (key: the name of the field) and, for the ROIs (key: the name of the ROI) ``roi_edges``, ``roi_name``, ``roi_record``,
             ``roi_plot``, ``roi_aggregation``, ``roi_channels``
         """
         if self.is_busy:
@@ -819,7 +830,7 @@ class UnitSettings:
                     'plot': 'roi_plot', 'aggregation': 'roi_aggregation', 'channels': 'roi_channels'}.get(path[2])
             return (kind, path[1]) if kind else None
         head = path[0]
-        if head in ('enabled', 'plot_temperature'):
+        if head in ('enabled', 'plot_temperature', 'plot_style'):
             return head, None
         if head in (self.DETECTOR, 'thermostat'):
             return 'modules', head
@@ -853,8 +864,9 @@ class UnitSettings:
                 path = tuple(self.param.childPath(leaf))
                 if leaf.opts.get('readonly') or path[0] == 'status':
                     continue
-                if path == ('plot_temperature',) or (len(path) == 3 and path[0] == 'rois' and path[2] == 'plot'):
-                    continue  # what is plotted can be changed during the experiment
+                roi_plot = len(path) == 3 and path[0] == 'rois' and path[2] == 'plot'
+                if path in (('plot_temperature',), ('plot_style',)) or roi_plot:
+                    continue  # what is plotted, and how, can be changed during the experiment
                 if path == ('integration_time',):
                     continue  # so can the integration time: it is saved with each measurement
                 if path in (('restart_after',), ('restart_attempts',), ('keep_trying',), ('disarm',), ('acquisition',)):
