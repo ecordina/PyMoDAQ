@@ -52,8 +52,11 @@ TRIGGER_PARAMS = [
             'plugin Thorlabs_TSI does)'},
 ]
 
-#: A frame is waited for after a trigger at most twice the exposure time plus this (s)
-FRAME_TIMEOUT_MARGIN = 10.0
+#: A frame is waited for after a trigger at most FRAME_TIMEOUT_FACTOR times the exposure time, and at least FRAME_TIMEOUT_MIN
+#: seconds (an image takes 0.1 to 0.3 s to come through USB after its exposure): the same as the unit, which gives a readout up
+#: after as long (see CameraUnit.pending_timeout)
+FRAME_TIMEOUT_FACTOR = 3.0
+FRAME_TIMEOUT_MIN = 1.0
 #: In the trigger mode each readout waits for the exposure it starts, then for the image to be read out and sent: a readout
 #: time which is less than this (s) longer than the exposure time is said to be too short (the images come late, readouts are
 #: made late or skipped): *Continuous, newest image* is then the mode to use
@@ -61,12 +64,12 @@ TRIGGER_MIN_GAP = 2.0
 
 
 def frame_timeout(controller) -> float:
-    """How long (s) the image of a trigger is waited for: twice the exposure time, and ten seconds more"""
+    """How long (s) the image of a trigger is waited for: 3 times the exposure time, at least 1 s"""
     try:
         exposure = float(controller.get_exposure())
     except Exception:
         exposure = 0.0
-    return 2.0 * max(exposure, 0.0) + FRAME_TIMEOUT_MARGIN
+    return max(FRAME_TIMEOUT_MIN, FRAME_TIMEOUT_FACTOR * max(exposure, 0.0))
 
 
 def arm_one_frame_per_trigger(controller):

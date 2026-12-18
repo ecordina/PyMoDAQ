@@ -302,21 +302,25 @@ class TestLostReadouts:
     def quick(bench, timeout=0.2):
         bench.unit.pending_timeout = lambda: timeout  # (the real one is 30 s at least)
 
-    def test_an_image_is_given_up_after_five_exposures_at_least_ten_seconds(self, bench):
-        assert bench.unit.pending_timeout() == pytest.approx(10.)  # (an exposure of 20 ms: the least)
+    def test_an_image_is_given_up_after_three_exposures_at_least_one_second(self, bench):
+        assert bench.unit.pending_timeout() == pytest.approx(1.)  # (an exposure of 20 ms: the least)
         bench.settings.child('integration_time').setValue(4000.)
         bench.settings.child('readout_time').setValue(10.)
 
-        assert bench.unit.pending_timeout() == pytest.approx(20.)  # (5 x 4 s, not 30 s or more)
+        assert bench.unit.pending_timeout() == pytest.approx(12.)  # (3 x 4 s)
 
-        bench.settings.child('integration_time').setValue(1000.)
+        bench.settings.child('integration_time').setValue(500.)
 
-        assert bench.unit.pending_timeout() == pytest.approx(10.)  # (5 x 1 s is less than the least)
+        assert bench.unit.pending_timeout() == pytest.approx(1.5)  # (3 x 500 ms, not 10 s)
+
+        bench.settings.child('integration_time').setValue(200.)
+
+        assert bench.unit.pending_timeout() == pytest.approx(1.)  # (3 x 200 ms is less than the least)
 
         bench.settings.child('integration_time').setValue(20000.)
         bench.settings.child('readout_time').setValue(120.)
 
-        assert bench.unit.pending_timeout() == pytest.approx(100.)
+        assert bench.unit.pending_timeout() == pytest.approx(60.)
 
     def test_a_spectrometer_is_still_waited_for_twice_its_integration_and_ten_seconds_more(self):
         from pymodaq_plugins_thermospectro.unit import Unit
@@ -327,7 +331,7 @@ class TestLostReadouts:
         bench.settings.child('readout_time').setValue(60.)
         bench.unit.n_averages = lambda: 5
 
-        assert bench.unit.pending_timeout() == pytest.approx(100.)  # (5 x 4 s of exposure: 5 x 20 s)
+        assert bench.unit.pending_timeout() == pytest.approx(60.)  # (5 x 4 s of exposure: 3 x 20 s)
 
     def test_a_camera_which_gave_nothing_is_stopped_whether_it_is_disarmed_between_readouts_or_not(self, bench):
         bench.unit.start_live(time.time())

@@ -176,7 +176,8 @@ asks whether to close the log.
 
 The **first measurement of an experiment** is taken one integration time after it begins (not at the next readout time), then one
 readout time after each measurement which came back. A **spectrometer** which stops answering is given up on after ``max(10 s, 2 x
-integration x averages + 10 s)``, a **camera** after ``max(10 s, 5 x exposure x averages)`` (an exposure of 4 s: 20 s), and either is
+integration x averages + 10 s)``, a **camera** after ``max(1 s, 3 x exposure x averages)`` (an exposure of 500 ms: 1.5 s; the plugin
+``Thorlabs_TSI_Trigger`` waits as long for the image of a trigger), and either is
 **asked again one integration time later**, not at the next readout time (the readouts may then be closer to each other, or farther,
 than the readout time: data are wanted more than a regular rhythm). The camera is **stopped first**, whether it is disarmed between its
 readouts or not: the plugin of a camera waits for an image for 20 s, and a readout asked for again would be queued behind that wait; the

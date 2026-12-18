@@ -252,7 +252,8 @@ dialog only asks whether to close the log, and the controllers stay where they a
 
 The **first measurement of an experiment** is taken one integration time after it begins, then one readout time after each
 measurement which came back. A **spectrometer or a camera** which stops answering is asked again one integration time after the
-missed readout (it is given up on after at least 10 s, 30 s for a camera, whatever the readout time is), and closed and
+missed readout (a spectrometer is given up on after 2 integration times and 10 s more; a camera after 3 exposures, at least 1 s:
+1.5 s for an exposure of 500 ms), and closed and
 initialized again by itself when as many readouts in a row as *Restart after missed* are missed (2 by default, 1: at the first one,
 0: never; it can be changed during an experiment); a readout is asked for one integration time after it is initialized. The
 *Missed readouts* in the Status of the unit count the readouts which gave nothing since the live view or the experiment began, the

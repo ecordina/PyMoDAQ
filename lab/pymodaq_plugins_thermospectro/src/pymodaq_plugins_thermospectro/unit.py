@@ -1767,9 +1767,10 @@ class CameraUnit(Unit):
     bayer_offset: Optional[tuple] = None  # (row, column) of a red pixel if the driver gives the Bayer mosaic of a color sensor
     _driver = None
     #: An image which did not come is given up after PENDING_FACTOR times the time of the exposure (as many times as the module
-    #: averages), at least PENDING_MIN seconds: a camera which stalls is asked again after 5 exposures, not after 30 s
-    PENDING_MIN = 10.0
-    PENDING_FACTOR = 5.0
+    #: averages), at least PENDING_MIN seconds (an image takes 0.1 to 0.3 s to come through USB after its exposure): a camera
+    #: which stalls is asked again after 3 exposures (an exposure of 500 ms: 1.5 s), not after 10 s
+    PENDING_MIN = 1.0
+    PENDING_FACTOR = 3.0
     ADJUSTS_AT_ONCE = True  # (the exposure time can be changed during an experiment: see integration_changed)
     CATCHES_UP = True  # (an image which comes after the next readout was due: that readout is made at once, see _catch_up)
     JOURNALS_LATENCY = True  # (how late the images were is written in the file, every hour, when some were late)

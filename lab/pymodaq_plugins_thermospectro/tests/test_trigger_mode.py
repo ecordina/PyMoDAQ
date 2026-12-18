@@ -232,7 +232,7 @@ class TestTheDriverIsAskedForOneImagePerTrigger:
         assert tm.grab_triggered(camera).shape == (1, 1) + SHAPE
 
     def test_an_image_which_does_not_come_is_an_error(self, camera, monkeypatch):
-        monkeypatch.setattr(tm, 'FRAME_TIMEOUT_MARGIN', 0.1)
+        monkeypatch.setattr(tm, 'FRAME_TIMEOUT_MIN', 0.1)
         camera.exposure, camera.silent = 0., True
         tm.arm_one_frame_per_trigger(camera)
 
@@ -251,7 +251,7 @@ class TestTheDriverIsAskedForOneImagePerTrigger:
         with pytest.raises(RuntimeError, match='stopped'):
             tm.one_frame(camera)
 
-    @pytest.mark.parametrize('exposure, expected', [(0.3, 10.6), (0., 10.), (4., 18.)])
+    @pytest.mark.parametrize('exposure, expected', [(0.5, 1.5), (0.1, 1.), (0., 1.), (4., 12.)])
     def test_the_time_an_image_is_waited_for(self, camera, exposure, expected):
         camera.exposure = exposure
 
@@ -262,7 +262,7 @@ class TestTheDriverIsAskedForOneImagePerTrigger:
             def get_exposure(self):
                 raise RuntimeError
 
-        assert tm.frame_timeout(Mute()) == tm.FRAME_TIMEOUT_MARGIN
+        assert tm.frame_timeout(Mute()) == tm.FRAME_TIMEOUT_MIN
 
 
 class TestTheSettingOfTheModule:
@@ -455,7 +455,7 @@ class TestThePlugin:
 
     @pytest.mark.errors_expected
     def test_a_trigger_which_gets_no_image_is_an_error_of_the_plugin(self, qtbot, plugin, camera, monkeypatch):
-        monkeypatch.setattr(tm, 'FRAME_TIMEOUT_MARGIN', 0.1)
+        monkeypatch.setattr(tm, 'FRAME_TIMEOUT_MIN', 0.1)
         camera.exposure, camera.silent = 0., True
 
         plugin.grab_data(1, live=False)
@@ -941,7 +941,7 @@ class TestThePluginWithTheNewestImage:
 
     @pytest.mark.errors_expected
     def test_an_image_which_does_not_come_is_an_error(self, qtbot, newest, camera, monkeypatch):
-        monkeypatch.setattr(tm, 'FRAME_TIMEOUT_MARGIN', 0.1)
+        monkeypatch.setattr(tm, 'FRAME_TIMEOUT_MIN', 0.1)
         camera.exposure, camera.silent = 0., True
 
         newest.grab_data(1, live=False)
